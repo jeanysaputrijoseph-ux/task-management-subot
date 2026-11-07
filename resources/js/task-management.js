@@ -1,0 +1,922 @@
+const root = document.querySelector('[data-task-management]');
+
+if (root) {
+    const taskStatusCatalog = [
+        { value: 'todo', label: 'To Do' },
+        { value: 'in_progress', label: 'In Progress' },
+        { value: 'completed', label: 'Done' },
+    ];
+    const taskPriorityCatalog = [
+        { value: 'normal', label: 'Normal' },
+        { value: 'medium', label: 'Medium' },
+        { value: 'high', label: 'Tinggi' },
+    ];
+    const requestedStatus = new URLSearchParams(window.location.search).get('status');
+    const initialStatus = ['all', 'todo', 'in_progress', 'completed', 'overdue'].includes(requestedStatus)
+        ? requestedStatus
+        : 'all';
+    const currentUser = {
+        id: root.dataset.currentUserId,
+        name: root.dataset.currentUserName,
+        role: root.dataset.currentUserRole,
+        branchId: root.dataset.currentBranchId,
+    };
+    const isSuperAdmin = currentUser.role === 'super_admin';
+    const isManager = isSuperAdmin || currentUser.role === 'branch_admin';
+    const state = {
+        tasks: [],
+        total: 0,
+        page: 1,
+        pageSize: 6,
+        lastPage: 1,
+        metrics: { all: 0, todo: 0, in_progress: 0, completed: 0, overdue: 0 },
+        catalogs: { branches: [], divisions: [], assignees: [] },
+        requestSequence: 0,
+        formMode: 'create',
+        editingTaskId: null,
+        selectedTaskId: null,
+        editingCommentId: null,
+        pendingDelete: null,
+        filters: {
+            search: '',
+            status: initialStatus,
+            branch: 'all',
+            division: 'all',
+            assignee: 'all',
+            personal: new URLSearchParams(window.location.search).get('personal') === '1',
+            deadline: 'all',
+            start: '',
+            end: '',
+        },
+    };
+    const elements = {
+        form: document.querySelector('#task-form'),
+        formDialog: document.querySelector('#create-task-dialog'),
+        detailDialog: document.querySelector('#task-detail-dialog'),
+        confirmDialog: document.querySelector('#task-confirm-dialog'),
+        feedback: document.querySelector('#task-feedback'),
+        loading: document.querySelector('#task-loading'),
+        tableBody: document.querySelector('#task-table-body'),
+        mobileList: document.querySelector('#task-mobile-list'),
+        empty: document.querySelector('#task-empty'),
+        resultSummary: document.querySelector('#task-result-summary'),
+        activeFilters: document.querySelector('#task-active-filters'),
+        pagination: document.querySelector('#task-pagination'),
+        paginationSummary: document.querySelector('#task-page-summary'),
+        paginationButtons: document.querySelector('#task-pagination-buttons'),
+    };
+
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;',
+        })[character]);
+    }
+
+    function displayStatus(task) {
+        if (task.status !== 'in_progress' || !task.dueAt) {
+            return task.status;
+        }
+
+        return new Date(task.dueAt).getTime() < Date.now() ? 'overdue' : 'in_progress';
+    }
+
+    function statusLabel(status) {
+        if (status === 'overdue') {
+            return 'Terlambat';
+        }
+
+        return taskStatusCatalog.find((option) => option.value === status)?.label ?? status;
+    }
+
+    function statusOptions(selectedStatus) {
+        return taskStatusCatalog.map((option) => `
+            <option value="${escapeHtml(option.value)}" ${option.value === selectedStatus ? 'selected' : ''}>
+                ${escapeHtml(option.label)}
+            </option>
+        `).join('');
+    }
+
+    function formatDate(value, includeTime = false) {
+        if (!value) {
+            return 'Tanpa tenggat';
+        }
+
+        return new Intl.DateTimeFormat('id-ID', includeTime
+            ? { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }
+            : { day: '2-digit', month: 'short', year: 'numeric' },
+        ).format(new Date(value));
+    }
+
+    function dateTimeInputValue(value) {
+        if (!value) {
+            return '';
+        }
+
+        const date = new Date(value);
+        const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+
+        return local.toISOString().slice(0, 16);
+    }
+
+    function initials(name) {
+        return String(name || '?').trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+    }
+
+    function isTaskOverdue(task) {
+        return displayStatus(task) === 'overdue';
+    }
+
+    function canChangeStatus(task) {
+        if (isSuperAdmin) {
+            return true;
+        }
+
+        if (currentUser.role === 'branch_admin') {
+            return String(task.branchId) === String(currentUser.branchId);
+        }
+
+        return currentUser.role === 'staff' && String(task.assigneeId) === String(currentUser.id);
+    }
+
+    function canManageTask(task) {
+        return isManager && (isSuperAdmin || String(task.branchId) === String(currentUser.branchId));
+    }
+
+    function taskById(taskId) {
+        return state.tasks.find((task) => String(task.id) === String(taskId));
+    }
+
+    function populateSelect(select, options, firstLabel = null) {
+        if (!select) {
+            return;
+        }
+
+        const firstOption = firstLabel
+            ? `<option value="">${escapeHtml(firstLabel)}</option>`
+            : '';
+        select.innerHTML = firstOption + options.map((option) => `
+            <option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>
+        `).join('');
+    }
+
+    function catalogOptions(items, valueKey, labelKey) {
+        return items.map((item) => ({
+            value: item[valueKey],
+            label: item[labelKey],
+        }));
+    }
+
+    function initializeControls() {
+        const selectedBranch = state.filters.branch;
+        const selectedDivision = state.filters.division;
+        const selectedAssignee = state.filters.assignee;
+        const selectedFormAssignee = elements.form.elements.assigneeId.value;
+        const selectedFormStatus = elements.form.elements.status.value;
+        const selectedFormPriority = elements.form.elements.priority.value;
+        const statusFilters = [
+            { value: 'all', label: 'Semua Status' },
+            ...taskStatusCatalog.map((option) => ({ value: option.value, label: option.label })),
+            { value: 'overdue', label: 'Terlambat' },
+        ];
+
+        populateSelect(document.querySelector('#task-filter-status'), statusFilters, null);
+        populateSelect(document.querySelector('#task-filter-branch'), catalogOptions(state.catalogs.branches, 'id', 'name'), 'Semua Cabang');
+        populateSelect(document.querySelector('#task-filter-division'), catalogOptions(state.catalogs.divisions, 'id', 'name'), 'Semua Divisi');
+        populateSelect(document.querySelector('#task-filter-assignee'), catalogOptions(state.catalogs.assignees, 'id', 'name'), 'Semua PIC');
+        populateSelect(elements.form.elements.assigneeId, catalogOptions(state.catalogs.assignees, 'id', 'name'), 'Belum ditugaskan');
+        populateSelect(elements.form.elements.status, taskStatusCatalog.map((option) => ({ value: option.value, label: option.label })));
+        populateSelect(elements.form.elements.priority, taskPriorityCatalog.map((option) => ({ value: option.value, label: option.label })));
+        document.querySelector('#task-branch-options').innerHTML = state.catalogs.branches
+            .map((branch) => `<option value="${escapeHtml(branch.name)}"></option>`).join('');
+        document.querySelector('#task-division-options').innerHTML = state.catalogs.divisions
+            .map((division) => `<option value="${escapeHtml(division.name)}"></option>`).join('');
+        document.querySelector('#task-filter-status').value = state.filters.status;
+        document.querySelector('#task-filter-branch').value = selectedBranch === 'all' ? '' : selectedBranch;
+        document.querySelector('#task-filter-division').value = selectedDivision === 'all' ? '' : selectedDivision;
+        document.querySelector('#task-filter-assignee').value = selectedAssignee === 'all' ? '' : selectedAssignee;
+        elements.form.elements.assigneeId.value = selectedFormAssignee;
+        elements.form.elements.status.value = selectedFormStatus;
+        elements.form.elements.priority.value = selectedFormPriority;
+        if (!elements.form.elements.branch.value || currentUser.role === 'branch_admin') {
+            elements.form.elements.branch.value = root.dataset.currentBranchName;
+        }
+        elements.form.elements.branch.readOnly = currentUser.role === 'branch_admin';
+    }
+
+    function queryParameters(includePagination = true) {
+        const parameters = new URLSearchParams();
+        const values = {
+            q: state.filters.search.trim(),
+            status: state.filters.status,
+            branch: state.filters.branch,
+            division: state.filters.division,
+            assignee: state.filters.assignee,
+            personal: state.filters.personal ? 1 : '',
+            deadline: state.filters.deadline,
+            start: state.filters.start,
+            end: state.filters.end,
+        };
+
+        Object.entries(values).forEach(([key, value]) => {
+            if (value && value !== 'all') {
+                parameters.set(key, value);
+            }
+        });
+        if (includePagination) {
+            parameters.set('page', String(state.page));
+            parameters.set('per_page', String(state.pageSize));
+        }
+
+        return parameters;
+    }
+
+    async function apiRequest(url, { method = 'GET', body } = {}) {
+        const headers = {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+        };
+        const options = { method, headers, credentials: 'same-origin' };
+        if (body !== undefined) {
+            headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify(body);
+        }
+
+        const response = await fetch(url, options);
+        const payload = await response.json();
+        if (!response.ok) {
+            const validationErrors = Object.values(payload.errors ?? {}).flat();
+            throw new Error(validationErrors.join(' ') || payload.message || 'Permintaan tidak dapat diproses.');
+        }
+
+        return payload;
+    }
+
+    async function loadTasks() {
+        const requestSequence = ++state.requestSequence;
+        const parameters = queryParameters();
+        elements.loading.hidden = false;
+        elements.empty.hidden = true;
+
+        try {
+            const payload = await apiRequest(`${root.dataset.dataUrl}?${parameters}`);
+            if (requestSequence !== state.requestSequence) {
+                return;
+            }
+
+            state.tasks = payload.tasks;
+            state.total = payload.meta.total;
+            state.page = payload.meta.current_page;
+            state.pageSize = payload.meta.per_page;
+            state.lastPage = payload.meta.last_page;
+            state.metrics = payload.metrics;
+            state.catalogs = payload.catalogs;
+            initializeControls();
+            render();
+        } catch (error) {
+            if (requestSequence !== state.requestSequence) {
+                return;
+            }
+            elements.loading.hidden = true;
+            elements.tableBody.innerHTML = '';
+            elements.mobileList.innerHTML = '';
+            elements.empty.hidden = true;
+            notify(error.message, 'error');
+        }
+    }
+
+    function priorityLabel(priority) {
+        return taskPriorityCatalog.find((option) => option.value === priority)?.label ?? 'Normal';
+    }
+
+    function renderStatusBadge(task) {
+        const status = displayStatus(task);
+
+        return `<span class="task-status-badge task-status-badge--${escapeHtml(status)}"><span aria-hidden="true"></span>${escapeHtml(statusLabel(status))}</span>`;
+    }
+
+    function renderActionMenu(task) {
+        return `
+            <details class="task-actions-menu">
+                <summary aria-label="Aksi untuk ${escapeHtml(task.id)}" title="Aksi task">
+                    <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+                </summary>
+                <div class="task-actions-menu__items">
+                    <button type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">Lihat detail</button>
+                    ${canManageTask(task) ? `<button type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}">Edit task</button><button type="button" class="is-danger" data-task-action="delete" data-task-id="${escapeHtml(task.id)}">Hapus task</button>` : ''}
+                </div>
+            </details>
+        `;
+    }
+
+    function renderStatusControl(task) {
+        if (!canChangeStatus(task)) {
+            return renderStatusBadge(task);
+        }
+
+        return `
+            <label class="sr-only" for="status-${escapeHtml(task.id)}">Ubah status ${escapeHtml(task.title)}</label>
+            <select class="task-inline-status" id="status-${escapeHtml(task.id)}" data-task-status="${escapeHtml(task.id)}">
+                ${statusOptions(task.status)}
+            </select>
+        `;
+    }
+
+    function renderTaskRow(task) {
+        return `
+            <tr>
+                <th scope="row">
+                    <button class="task-title-link" type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">${escapeHtml(task.code)} ${escapeHtml(task.title)}</button>
+                    <small>${escapeHtml(task.description)}</small>
+                </th>
+                <td><span class="task-assignee"><span class="task-avatar">${escapeHtml(initials(task.assigneeName))}</span><span><strong>${escapeHtml(task.assigneeName)}</strong><small>${escapeHtml(task.assigneeRole || 'PIC')}</small></span></span></td>
+                <td>${escapeHtml(task.branchName)}</td>
+                <td>${escapeHtml(task.division)}</td>
+                <td><span class="${isTaskOverdue(task) ? 'task-deadline task-deadline--late' : 'task-deadline'}">${escapeHtml(formatDate(task.dueAt, true))}</span></td>
+                <td><span class="task-priority task-priority--${escapeHtml(task.priority)}">${escapeHtml(priorityLabel(task.priority))}</span></td>
+                <td>${renderStatusControl(task)}</td>
+                <td>${renderActionMenu(task)}</td>
+            </tr>
+        `;
+    }
+
+    function renderTaskCard(task) {
+        return `
+            <article class="task-mobile-card">
+                <div class="task-mobile-card__top">
+                    <span class="task-mobile-card__code">${escapeHtml(task.code)}</span>
+                    ${renderStatusBadge(task)}
+                    ${renderActionMenu(task)}
+                </div>
+                <button class="task-mobile-card__title" type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">${escapeHtml(task.title)}</button>
+                <p class="task-mobile-card__description">${escapeHtml(task.description)}</p>
+                <div class="task-mobile-card__organization">
+                    <span class="material-symbols-outlined" aria-hidden="true">domain</span>
+                    ${escapeHtml(task.branchName)} <span aria-hidden="true">·</span> ${escapeHtml(task.division)}
+                </div>
+                <div class="task-mobile-card__assignee">
+                    <span class="task-avatar">${escapeHtml(initials(task.assigneeName))}</span>
+                    <span><strong>${escapeHtml(task.assigneeName)}</strong><small>${escapeHtml(task.assigneeRole || 'PIC')}</small></span>
+                </div>
+                <div class="task-mobile-card__footer">
+                    <span class="${isTaskOverdue(task) ? 'task-deadline task-deadline--late' : 'task-deadline'}">
+                        <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>${escapeHtml(formatDate(task.dueAt))}
+                    </span>
+                    <span class="task-priority task-priority--${escapeHtml(task.priority)}">${escapeHtml(priorityLabel(task.priority))}</span>
+                </div>
+                <div class="task-mobile-card__actions">
+                    ${canChangeStatus(task) ? `<label class="task-mobile-card__status-label">Ubah status<select data-task-status="${escapeHtml(task.id)}">${statusOptions(task.status)}</select></label>` : renderStatusBadge(task)}
+                    <button class="button button--subtle" type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">
+                        <span class="material-symbols-outlined" aria-hidden="true">forum</span> Detail &amp; Diskusi (${task.comments.length})
+                    </button>
+                </div>
+            </article>
+        `;
+    }
+
+    function renderPagination(count, pageCount) {
+        const start = count === 0 ? 0 : (state.page - 1) * state.pageSize + 1;
+        const end = Math.min(state.page * state.pageSize, count);
+        elements.paginationSummary.textContent = `${start}–${end} dari ${count} task`;
+        elements.pagination.hidden = count <= state.pageSize;
+        elements.paginationButtons.innerHTML = `
+            <button type="button" data-page="${Math.max(1, state.page - 1)}" aria-label="Halaman sebelumnya" ${state.page === 1 ? 'disabled' : ''}>
+                <span class="material-symbols-outlined" aria-hidden="true">chevron_left</span>
+            </button>
+            <span>Halaman ${state.page} dari ${pageCount}</span>
+            <button type="button" data-page="${Math.min(pageCount, state.page + 1)}" aria-label="Halaman berikutnya" ${state.page === pageCount ? 'disabled' : ''}>
+                <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+            </button>
+        `;
+    }
+
+    function renderMetrics() {
+        Object.entries(state.metrics).filter(([key]) => key !== 'overdue').forEach(([key, value]) => {
+            const target = document.querySelector(`[data-kpi-value="${key}"]`);
+            if (target) {
+                target.textContent = String(value);
+            }
+        });
+
+        const overdueTarget = document.querySelector('[data-overdue-count]');
+        overdueTarget.textContent = String(state.metrics.overdue);
+        document.querySelector('#task-overdue-banner').hidden = state.metrics.overdue === 0;
+    }
+
+    function renderActiveFilters() {
+        const active = [];
+        if (state.filters.search) active.push(`Cari: ${state.filters.search}`);
+        if (state.filters.status !== 'all') active.push(statusLabel(state.filters.status));
+        if (state.filters.branch !== 'all') active.push(state.catalogs.branches.find((branch) => String(branch.id) === state.filters.branch)?.name ?? 'Cabang');
+        if (state.filters.division !== 'all') active.push(state.catalogs.divisions.find((division) => String(division.id) === state.filters.division)?.name ?? 'Divisi');
+        if (state.filters.assignee !== 'all') active.push(state.catalogs.assignees.find((person) => String(person.id) === state.filters.assignee)?.name ?? 'PIC');
+        if (state.filters.personal) active.push('Tugas Personal');
+        if (state.filters.deadline !== 'all') active.push(document.querySelector('#task-filter-deadline').selectedOptions[0].textContent);
+        if (state.filters.start) active.push(`Dari ${state.filters.start}`);
+        if (state.filters.end) active.push(`Sampai ${state.filters.end}`);
+
+        elements.activeFilters.textContent = active.length ? active.join(' · ') : 'Semua task';
+    }
+
+    function render() {
+        elements.loading.hidden = true;
+        elements.tableBody.innerHTML = state.tasks.map(renderTaskRow).join('');
+        elements.mobileList.innerHTML = state.tasks.map(renderTaskCard).join('');
+        elements.empty.hidden = state.total > 0;
+        elements.resultSummary.textContent = `Menampilkan ${state.tasks.length} dari ${state.total} task`;
+        renderPagination(state.total, state.lastPage);
+        renderMetrics();
+        renderActiveFilters();
+
+        document.querySelectorAll('[data-status-tab]').forEach((tab) => {
+            const active = tab.dataset.statusTab === state.filters.status;
+            tab.classList.toggle('is-active', active);
+            tab.setAttribute('aria-pressed', String(active));
+        });
+    }
+
+    function notify(message, type = 'success') {
+        elements.feedback.textContent = message;
+        elements.feedback.dataset.type = type;
+        elements.feedback.hidden = false;
+        window.clearTimeout(notify.timeout);
+        notify.timeout = window.setTimeout(() => {
+            elements.feedback.hidden = true;
+        }, 4000);
+    }
+
+    function setStatusFilter(status) {
+        state.filters.status = status;
+        state.page = 1;
+        document.querySelector('#task-filter-status').value = status;
+        loadTasks();
+    }
+
+    function openTaskForm(task = null) {
+        if (task && !canManageTask(task)) {
+            notify('Anda tidak memiliki izin untuk mengubah task ini.', 'error');
+            return;
+        }
+
+        state.formMode = task ? 'edit' : 'create';
+        state.editingTaskId = task?.id ?? null;
+        elements.form.reset();
+        document.querySelector('#task-form-error').hidden = true;
+        document.querySelector('#task-form-title').textContent = task ? 'Edit Task' : 'Buat Task Baru';
+        document.querySelector('#task-form-submit').textContent = task ? 'Simpan Perubahan' : 'Simpan Task';
+
+        if (task) {
+            elements.form.elements.title.value = task.title;
+            elements.form.elements.description.value = task.description ?? '';
+            elements.form.elements.branch.value = task.branchName;
+            elements.form.elements.division.value = task.division;
+            elements.form.elements.assigneeId.value = task.assigneeId ?? '';
+            elements.form.elements.dueAt.value = dateTimeInputValue(task.dueAt);
+            elements.form.elements.status.value = task.status;
+            elements.form.elements.priority.value = task.priority;
+        } else {
+            elements.form.elements.status.value = 'todo';
+            elements.form.elements.priority.value = 'normal';
+            elements.form.elements.branch.value = root.dataset.currentBranchName;
+        }
+
+        if (!elements.formDialog.open) {
+            elements.formDialog.showModal();
+        }
+        elements.form.elements.title.focus();
+    }
+
+    async function submitTaskForm(event) {
+        event.preventDefault();
+        const form = elements.form;
+        const error = document.querySelector('#task-form-error');
+
+        error.hidden = true;
+        if (!form.reportValidity()) {
+            return;
+        }
+
+        const taskData = {
+            title: form.elements.title.value.trim(),
+            description: form.elements.description.value.trim(),
+            branch: form.elements.branch.value.trim(),
+            division: form.elements.division.value,
+            assignee_id: form.elements.assigneeId.value || null,
+            due_at: form.elements.dueAt.value || null,
+            status: form.elements.status.value,
+            priority: form.elements.priority.value,
+        };
+
+        if (!taskData.title || !taskData.branch || !taskData.division) {
+            error.textContent = 'Lengkapi judul, cabang, dan divisi task.';
+            error.hidden = false;
+            return;
+        }
+
+        const submitButton = document.querySelector('#task-form-submit');
+        submitButton.disabled = true;
+        try {
+            const isEditing = state.formMode === 'edit';
+            const url = isEditing
+                ? `${root.dataset.baseUrl}/${state.editingTaskId}`
+                : root.dataset.baseUrl;
+            const result = await apiRequest(url, {
+                method: isEditing ? 'PATCH' : 'POST',
+                body: taskData,
+            });
+            elements.formDialog.close();
+            state.page = 1;
+            notify(result.message);
+            await loadTasks();
+        } catch (requestError) {
+            error.textContent = requestError.message;
+            error.hidden = false;
+        } finally {
+            submitButton.disabled = false;
+        }
+    }
+
+    function renderComment(comment) {
+        const canEdit = String(comment.authorId) === String(currentUser.id) || isSuperAdmin;
+
+        return `
+            <article class="task-comment">
+                <div class="task-comment__avatar">${escapeHtml(initials(comment.authorName))}</div>
+                <div class="task-comment__body">
+                    <div class="task-comment__meta"><strong>${escapeHtml(comment.authorName)}</strong><span>${escapeHtml(comment.role)}</span><time datetime="${escapeHtml(comment.createdAt)}">${escapeHtml(formatDate(comment.createdAt, true))}</time></div>
+                    <p>${escapeHtml(comment.text)}</p>
+                    ${canEdit ? `<div class="task-comment__actions"><button type="button" data-comment-action="edit" data-comment-id="${escapeHtml(comment.id)}">Edit</button><button type="button" class="is-danger" data-comment-action="delete" data-comment-id="${escapeHtml(comment.id)}">Hapus</button></div>` : ''}
+                </div>
+            </article>
+        `;
+    }
+
+    function renderTaskDetails(task) {
+        document.querySelector('#task-detail-code').textContent = task.code;
+        document.querySelector('#task-detail-title').textContent = task.title;
+        const statusContent = canChangeStatus(task)
+            ? `<label class="task-detail-status">Status<select data-task-status="${escapeHtml(task.id)}">${statusOptions(task.status)}</select></label>`
+            : renderStatusBadge(task);
+        const comments = task.comments.map(renderComment).join('');
+        const editingComment = task.comments.find((comment) => comment.id === state.editingCommentId);
+
+        document.querySelector('#task-detail-content').innerHTML = `
+            <section class="task-detail-summary">
+                <p class="task-detail-description">${escapeHtml(task.description || 'Belum ada deskripsi.')}</p>
+                <dl class="task-detail-grid">
+                    <div><dt>Ditugaskan ke</dt><dd>${escapeHtml(task.assigneeName)}</dd></div>
+                    <div><dt>Dibuat oleh</dt><dd>${escapeHtml(task.creator)}</dd></div>
+                    <div><dt>Cabang</dt><dd>${escapeHtml(task.branchName)}</dd></div>
+                    <div><dt>Divisi</dt><dd>${escapeHtml(task.division)}</dd></div>
+                    <div><dt>Tenggat</dt><dd>${escapeHtml(formatDate(task.dueAt, true))}</dd></div>
+                    <div><dt>Prioritas</dt><dd>${escapeHtml(priorityLabel(task.priority))}</dd></div>
+                    <div><dt>Dibuat</dt><dd>${escapeHtml(formatDate(task.createdAt, true))}</dd></div>
+                    <div><dt>Status</dt><dd>${statusContent}</dd></div>
+                </dl>
+                ${canManageTask(task) ? `<div class="task-detail-actions"><button class="button button--subtle" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}">Edit task</button><button class="button button--danger" type="button" data-task-action="delete" data-task-id="${escapeHtml(task.id)}">Hapus task</button></div>` : ''}
+            </section>
+            <section class="task-comments" aria-labelledby="task-comments-title">
+                <div class="task-comments__heading"><h3 id="task-comments-title">Diskusi &amp; Komentar</h3><span>${task.comments.length}</span></div>
+                <div class="task-comments__list">${comments || '<p class="task-comments__empty">Belum ada komentar pada task ini.</p>'}</div>
+                <form class="task-comment-form" data-comment-form>
+                    <label for="task-comment-input">${editingComment ? 'Edit komentar' : 'Tulis komentar'}</label>
+                    <textarea id="task-comment-input" name="comment" rows="3" maxlength="1000" required placeholder="Bagikan pembaruan atau catatan…">${escapeHtml(editingComment?.text ?? '')}</textarea>
+                    <p class="task-comment-error" data-comment-error role="alert" hidden></p>
+                    <div><button class="button button--orange" type="submit">${editingComment ? 'Simpan Komentar' : 'Kirim Komentar'}</button>${editingComment ? '<button class="button button--subtle" type="button" data-comment-action="cancel-edit">Batal</button>' : ''}</div>
+                    <small>Komentar disimpan ke database operasional.</small>
+                </form>
+            </section>
+        `;
+    }
+
+    function openTaskDetails(task) {
+        state.selectedTaskId = String(task.id);
+        state.editingCommentId = null;
+        renderTaskDetails(task);
+        if (!elements.detailDialog.open) {
+            elements.detailDialog.showModal();
+        }
+    }
+
+    function requestDelete(type, taskId, commentId = null) {
+        const task = taskById(taskId);
+        if (!task || (type === 'task' && !canManageTask(task))) {
+            notify('Item tidak tersedia atau izin tidak berlaku.', 'error');
+            return;
+        }
+
+        if (type === 'comment') {
+            const comment = task.comments.find((entry) => String(entry.id) === String(commentId));
+            if (!comment || (String(comment.authorId) !== String(currentUser.id) && !isSuperAdmin)) {
+                notify('Anda hanya dapat menghapus komentar sendiri.', 'error');
+                return;
+            }
+        }
+
+        state.pendingDelete = { type, taskId, commentId };
+        document.querySelector('#task-confirm-title').textContent = type === 'task' ? 'Hapus task?' : 'Hapus komentar?';
+        document.querySelector('#task-confirm-message').textContent = type === 'task'
+            ? `Task “${task.title}” akan diarsipkan.`
+            : 'Komentar ini akan diarsipkan.';
+        if (!elements.confirmDialog.open) {
+            elements.confirmDialog.showModal();
+        }
+    }
+
+    async function confirmDelete() {
+        const pending = state.pendingDelete;
+        if (!pending) {
+            return;
+        }
+
+        const confirmButton = document.querySelector('[data-confirm-delete]');
+        confirmButton.disabled = true;
+        try {
+            const url = pending.type === 'task'
+                ? `${root.dataset.baseUrl}/${pending.taskId}`
+                : `${root.dataset.baseUrl}/${pending.taskId}/comments/${pending.commentId}`;
+            const result = await apiRequest(url, { method: 'DELETE' });
+            if (pending.type === 'task' && String(state.selectedTaskId) === String(pending.taskId)) {
+                elements.detailDialog.close();
+            }
+
+            state.pendingDelete = null;
+            elements.confirmDialog.close();
+            notify(result.message);
+            await loadTasks();
+            if (pending.type === 'comment' && elements.detailDialog.open) {
+                const task = taskById(pending.taskId);
+                if (task) {
+                    renderTaskDetails(task);
+                }
+            }
+        } catch (error) {
+            notify(error.message, 'error');
+        } finally {
+            confirmButton.disabled = false;
+        }
+    }
+
+    async function updateTaskStatus(taskId, status) {
+        const task = taskById(taskId);
+        if (!task || !canChangeStatus(task)) {
+            notify('Anda tidak memiliki izin untuk mengubah status task ini.', 'error');
+            return;
+        }
+
+        try {
+            const result = await apiRequest(`${root.dataset.baseUrl}/${task.id}/status`, {
+                method: 'PATCH',
+                body: { status },
+            });
+            notify(result.message);
+            await loadTasks();
+            if (String(state.selectedTaskId) === String(task.id) && elements.detailDialog.open) {
+                renderTaskDetails(result.task);
+            }
+        } catch (error) {
+            notify(error.message, 'error');
+            await loadTasks();
+        }
+    }
+
+    async function handleCommentSubmit(event) {
+        const form = event.target.closest('[data-comment-form]');
+        if (!form) {
+            return;
+        }
+
+        event.preventDefault();
+        const task = taskById(state.selectedTaskId);
+        const input = form.elements.comment;
+        const value = input.value.trim();
+        const error = form.querySelector('[data-comment-error]');
+
+        error.hidden = true;
+        if (!task || !value) {
+            error.textContent = 'Tulis komentar sebelum mengirim.';
+            error.hidden = false;
+            return;
+        }
+
+        if (state.editingCommentId) {
+            const comment = task.comments.find((entry) => String(entry.id) === String(state.editingCommentId));
+            if (!comment || (String(comment.authorId) !== String(currentUser.id) && !isSuperAdmin)) {
+                error.textContent = 'Anda tidak dapat mengubah komentar ini.';
+                error.hidden = false;
+                return;
+            }
+        }
+
+        const submitButton = form.querySelector('button[type="submit"]');
+        submitButton.disabled = true;
+        try {
+            const editing = Boolean(state.editingCommentId);
+            const url = editing
+                ? `${root.dataset.baseUrl}/${task.id}/comments/${state.editingCommentId}`
+                : `${root.dataset.baseUrl}/${task.id}/comments`;
+            const result = await apiRequest(url, {
+                method: editing ? 'PATCH' : 'POST',
+                body: { body: value },
+            });
+            state.editingCommentId = null;
+            notify(result.message);
+            await loadTasks();
+            const refreshedTask = taskById(task.id);
+            if (refreshedTask) {
+                renderTaskDetails(refreshedTask);
+            }
+        } catch (requestError) {
+            error.textContent = requestError.message;
+            error.hidden = false;
+        } finally {
+            submitButton.disabled = false;
+        }
+    }
+
+    function handleCommentAction(action, commentId) {
+        const task = taskById(state.selectedTaskId);
+        const comment = task?.comments.find((entry) => String(entry.id) === String(commentId));
+        if (!task || !comment) {
+            return;
+        }
+
+        const isOwner = String(comment.authorId) === String(currentUser.id);
+        if (action === 'edit') {
+            if (!isOwner && !isSuperAdmin) {
+                notify('Anda hanya dapat mengubah komentar sendiri.', 'error');
+                return;
+            }
+            state.editingCommentId = String(comment.id);
+            renderTaskDetails(task);
+            document.querySelector('#task-comment-input').focus();
+        } else if (action === 'delete') {
+            requestDelete('comment', task.id, comment.id);
+        } else if (action === 'cancel-edit') {
+            state.editingCommentId = null;
+            renderTaskDetails(task);
+        }
+    }
+
+    function exportCsv() {
+        const link = document.createElement('a');
+        link.href = `${root.dataset.exportUrl}?${queryParameters(false)}`;
+        link.click();
+        notify('Ekspor CSV task telah dimulai.');
+    }
+
+    function resetFilters() {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('personal');
+        url.searchParams.delete('status');
+        window.history.replaceState({}, '', url);
+        state.filters = {
+            search: '',
+            status: 'all',
+            branch: 'all',
+            division: 'all',
+            assignee: 'all',
+            personal: false,
+            deadline: 'all',
+            start: '',
+            end: '',
+        };
+        document.querySelector('#task-search').value = '';
+        document.querySelector('#task-filter-status').value = 'all';
+        document.querySelector('#task-filter-branch').value = 'all';
+        document.querySelector('#task-filter-division').value = 'all';
+        document.querySelector('#task-filter-assignee').value = 'all';
+        document.querySelector('#task-filter-deadline').value = 'all';
+        document.querySelector('#task-filter-start').value = '';
+        document.querySelector('#task-filter-end').value = '';
+        state.page = 1;
+        loadTasks();
+    }
+
+    function handleTaskAction(action, taskId) {
+        const task = taskById(taskId);
+        if (!task) {
+            return;
+        }
+
+        if (action === 'view') {
+            openTaskDetails(task);
+        } else if (action === 'edit') {
+            if (elements.detailDialog.open) {
+                elements.detailDialog.close();
+            }
+            openTaskForm(task);
+        } else if (action === 'delete') {
+            requestDelete('task', task.id);
+        }
+    }
+
+    loadTasks();
+
+    document.querySelector('#task-filters').addEventListener('input', (event) => {
+        const target = event.target;
+        if (target.id === 'task-search') state.filters.search = target.value;
+        else if (target.id === 'task-filter-start') state.filters.start = target.value;
+        else if (target.id === 'task-filter-end') state.filters.end = target.value;
+        else return;
+
+        state.page = 1;
+        window.clearTimeout(state.searchTimeout);
+        state.searchTimeout = window.setTimeout(loadTasks, 250);
+    });
+
+    document.querySelector('#task-filters').addEventListener('change', (event) => {
+        const target = event.target;
+        if (target.id === 'task-filter-status') state.filters.status = target.value;
+        if (target.id === 'task-filter-branch') state.filters.branch = target.value || 'all';
+        if (target.id === 'task-filter-division') state.filters.division = target.value || 'all';
+        if (target.id === 'task-filter-assignee') state.filters.assignee = target.value || 'all';
+        if (target.id === 'task-filter-deadline') state.filters.deadline = target.value;
+        else if (!['task-filter-status', 'task-filter-branch', 'task-filter-division', 'task-filter-assignee'].includes(target.id)) return;
+        state.page = 1;
+        loadTasks();
+    });
+
+    document.querySelector('#task-filters').addEventListener('reset', (event) => {
+        event.preventDefault();
+        resetFilters();
+    });
+
+    document.querySelectorAll('[data-status-tab], [data-kpi-filter]').forEach((button) => {
+        button.addEventListener('click', () => setStatusFilter(button.dataset.statusTab ?? button.dataset.kpiFilter));
+    });
+
+    document.querySelector('#task-page-size').addEventListener('change', (event) => {
+        state.pageSize = Number(event.target.value);
+        state.page = 1;
+        loadTasks();
+    });
+
+    elements.paginationButtons.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-page]');
+        if (button && !button.disabled) {
+            state.page = Number(button.dataset.page);
+            loadTasks();
+        }
+    });
+
+    root.addEventListener('click', (event) => {
+        const taskAction = event.target.closest('[data-task-action]');
+        if (taskAction) {
+            handleTaskAction(taskAction.dataset.taskAction, taskAction.dataset.taskId);
+            return;
+        }
+
+        const commentAction = event.target.closest('[data-comment-action]');
+        if (commentAction) {
+            handleCommentAction(commentAction.dataset.commentAction, commentAction.dataset.commentId);
+        }
+
+        if (event.target.closest('[data-action="export-tasks"]')) {
+            exportCsv();
+        }
+    });
+
+    document.addEventListener('click', (event) => {
+        if (event.target.closest('[data-action="open-task-form"]')) {
+            openTaskForm();
+        }
+    });
+
+    root.addEventListener('change', (event) => {
+        const select = event.target.closest('[data-task-status]');
+        if (select) {
+            updateTaskStatus(select.dataset.taskStatus, select.value);
+        }
+    });
+
+    root.addEventListener('submit', handleCommentSubmit);
+    elements.form.addEventListener('submit', submitTaskForm);
+    document.querySelector('[data-confirm-delete]').addEventListener('click', confirmDelete);
+
+    elements.detailDialog.addEventListener('click', (event) => {
+        const taskAction = event.target.closest('[data-task-action]');
+        if (taskAction) {
+            handleTaskAction(taskAction.dataset.taskAction, taskAction.dataset.taskId);
+            return;
+        }
+
+        const commentAction = event.target.closest('[data-comment-action]');
+        if (commentAction) {
+            handleCommentAction(commentAction.dataset.commentAction, commentAction.dataset.commentId);
+        }
+    });
+
+    elements.detailDialog.addEventListener('change', (event) => {
+        const select = event.target.closest('[data-task-status]');
+        if (select) {
+            updateTaskStatus(select.dataset.taskStatus, select.value);
+        }
+    });
+
+    elements.detailDialog.addEventListener('submit', handleCommentSubmit);
+}

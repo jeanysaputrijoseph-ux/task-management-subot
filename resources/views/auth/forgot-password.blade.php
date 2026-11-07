@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0d4b54">
+    <title>Lupa Kata Sandi · Sukarobot</title>
+    @vite(['resources/css/app.css'])
+</head>
+<body class="dashboard-body">
+    <main class="login-page">
+        <form class="card login-card" method="POST" action="{{ route('password.email') }}">
+            @csrf
+            <a class="login-card__brand" href="{{ route('login') }}" aria-label="Sukarobot Academy">
+                <img class="login-card__logo" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
+            </a>
+            <div>
+                <h1>Lupa kata sandi?</h1>
+                <p>Masukkan alamat email akun Anda. Jika cocok dengan akun, kami akan mengirimkan tautan untuk mengatur ulang kata sandi.</p>
+            </div>
+            @if (session('status'))
+                <div class="form-success" role="status">{{ session('status') }}</div>
+            @endif
+            @if ($errors->any())
+                <div class="form-errors" role="alert">{{ $errors->first() }}</div>
+            @endif
+            <label class="form-field" for="email">Alamat email
+                <input id="email" name="email" type="email" value="{{ old('email') }}" placeholder="Masukkan alamat email" autocomplete="email" required autofocus>
+            </label>
+            <button class="button button--orange" type="submit">Kirim Tautan Reset</button>
+            <a class="login-card__link" href="{{ route('login') }}">Kembali ke Login</a>
+        </form>
+    </main>
+</body>
+</html>
