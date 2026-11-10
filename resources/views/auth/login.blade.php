@@ -4,7 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0d4b54">
-    <title>Masuk · Sukarobot</title>
+    <title>Masuk - Sukarobot Task Management</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
     @vite(['resources/css/app.css'])
 </head>
 <body class="dashboard-body">
@@ -25,7 +28,7 @@
                 <div class="form-errors" role="alert">{{ $errors->first() }}</div>
             @endif
             <label class="form-field" for="email">Username atau Email
-                <input id="email" name="email" type="text" value="{{ old('email') }}" placeholder="Masukkan Username atau Email" autocomplete="username" required autofocus>
+                <input id="email" name="email" type="text" value="{{ old('email') }}" placeholder="Username atau email" autocomplete="username" required autofocus>
             </label>
             <label class="form-field" for="password">Kata sandi
                 <input id="password" name="password" type="password" placeholder="Masukkan Kata Sandi" autocomplete="current-password" required>

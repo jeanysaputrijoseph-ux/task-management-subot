@@ -16,4 +16,9 @@ class Division extends Model
     {
         return $this->hasMany(Task::class);
     }
+
+    public function users(): HasMany
+    {
+        return $this->hasMany(User::class);
+    }
 }

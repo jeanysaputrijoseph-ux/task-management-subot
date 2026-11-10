@@ -1,7 +1,17 @@
 import './task-management.js';
+import './user-management.js';
+import { initializeTaskFormEnhancements } from './task-form.js';
 
 const drawer = document.querySelector('#mobile-drawer');
 const drawerBackdrop = document.querySelector('#drawer-backdrop');
+
+initializeTaskFormEnhancements();
+
+for (const deadline of document.querySelectorAll('#task-due, #task-form [name="due_at"]')) {
+    const now = new Date(Date.now() + 60_000);
+    const localNow = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    deadline.min = localNow;
+}
 
 function openDialog(id) {
     const dialog = document.getElementById(id);
@@ -22,35 +32,54 @@ function submitFilters(form) {
     form?.requestSubmit();
 }
 
+const dashboardFilterScrollTargetKey = 'dashboard-filter-scroll-target';
+const dashboardFilterScrollPositionKey = 'dashboard-filter-scroll-position';
+
+function rememberDashboardFilterScroll(target) {
+    sessionStorage.setItem(dashboardFilterScrollTargetKey, `${target.pathname}${target.search}`);
+    sessionStorage.setItem(dashboardFilterScrollPositionKey, String(window.scrollY));
+}
+
+document.addEventListener('submit', (event) => {
+    const form = event.target;
+
+    if (!(form instanceof HTMLFormElement) || form.id !== 'dashboard-filters') return;
+
+    const target = new URL(form.action, window.location.href);
+    const query = new URLSearchParams();
+
+    for (const [name, value] of new FormData(form)) {
+        if (typeof value === 'string') query.append(name, value);
+    }
+
+    target.search = query.toString();
+    rememberDashboardFilterScroll(target);
+});
+
+window.addEventListener('pageshow', () => {
+    const expectedTarget = sessionStorage.getItem(dashboardFilterScrollTargetKey);
+    const savedPosition = sessionStorage.getItem(dashboardFilterScrollPositionKey);
+
+    if (expectedTarget === null || savedPosition === null) return;
+
+    sessionStorage.removeItem(dashboardFilterScrollTargetKey);
+    sessionStorage.removeItem(dashboardFilterScrollPositionKey);
+
+    if (expectedTarget !== `${window.location.pathname}${window.location.search}`) return;
+
+    const scrollPosition = Number(savedPosition);
+
+    if (Number.isFinite(scrollPosition) && scrollPosition >= 0) {
+        window.requestAnimationFrame(() => window.scrollTo(0, scrollPosition));
+    }
+}, { once: true });
+
 document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const action = target?.closest('[data-action]')?.dataset.action;
 
     if (target?.closest('[data-close-dialog]')) {
         target.closest('dialog')?.close();
-        return;
-    }
-
-    if (target?.closest('[data-period]')) {
-        const button = target.closest('[data-period]');
-        const form = button.closest('form');
-        const period = form?.querySelector('input[name="period"]');
-        if (period) period.value = button.dataset.period;
-        for (const option of form?.querySelectorAll('[data-period]') ?? []) {
-            const selected = option === button;
-            option.classList.toggle('is-selected', selected);
-            option.setAttribute('aria-pressed', String(selected));
-        }
-
-        const customRange = form?.querySelector('#custom-range');
-        if (customRange) {
-            customRange.hidden = button.dataset.period !== 'custom';
-            for (const input of customRange.querySelectorAll('input')) {
-                input.required = button.dataset.period === 'custom';
-            }
-        }
-
-        if (button.dataset.period !== 'custom') submitFilters(form);
         return;
     }
 
@@ -69,11 +98,6 @@ document.addEventListener('click', (event) => {
         return;
     }
 
-    if (action === 'open-users') {
-        openDialog('users-dialog');
-        return;
-    }
-
     if (action === 'open-drawer' && drawer && drawerBackdrop) {
         drawer.inert = false;
         drawer.setAttribute('aria-hidden', 'false');
@@ -86,7 +110,10 @@ document.addEventListener('click', (event) => {
     } else if (action === 'toggle-sidebar') {
         document.body.classList.toggle('sidebar-collapsed');
     } else if (action === 'reset-filters') {
-        window.location.assign(document.querySelector('#dashboard-filters')?.action ?? '/dashboard-super-admin');
+        const form = document.querySelector('#dashboard-filters');
+        const target = new URL(form?.action ?? '/dashboard-super-admin', window.location.href);
+        rememberDashboardFilterScroll(target);
+        window.location.assign(target.href);
     }
 
     if (target?.closest('a[href^="#"]') && drawer && !drawer.inert) closeDrawer();
@@ -95,6 +122,21 @@ document.addEventListener('click', (event) => {
 document.addEventListener('change', (event) => {
     const target = event.target;
     if (!(target instanceof HTMLSelectElement)) return;
+
+    if (target.id === 'period-filter') {
+        const customRange = target.form?.querySelector('#custom-range');
+        const isCustomRange = target.value === 'custom';
+
+        if (customRange) {
+            customRange.hidden = !isCustomRange;
+            for (const input of customRange.querySelectorAll('input[type="date"]')) {
+                input.required = isCustomRange;
+            }
+        }
+
+        if (!isCustomRange) submitFilters(target.form);
+        return;
+    }
 
     if (target.id === 'branch-sort') {
         const rows = [...document.querySelectorAll('[data-branch-row]')];

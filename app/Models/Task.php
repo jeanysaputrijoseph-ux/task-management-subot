@@ -12,6 +12,10 @@ class Task extends Model
 {
     use HasFactory, SoftDeletes;
 
+    protected $attributes = [
+        'priority' => 'low',
+    ];
+
     protected $fillable = [
         'title',
         'description',
@@ -45,16 +49,26 @@ class Task extends Model
 
     public function assignee(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'assignee_id');
+        return $this->belongsTo(User::class, 'assignee_id')->withTrashed();
     }
 
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsTo(User::class, 'created_by')->withTrashed();
     }
 
     public function comments(): HasMany
     {
         return $this->hasMany(TaskComment::class);
+    }
+
+    public function assignees(): HasMany
+    {
+        return $this->hasMany(TaskAssignee::class);
+    }
+
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(TaskAttachment::class);
     }
 }

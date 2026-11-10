@@ -1,18 +1,21 @@
+import { refreshAssigneePicker, syncRichTextEditor } from './task-form.js';
+
 const root = document.querySelector('[data-task-management]');
 
 if (root) {
-    const taskStatusCatalog = [
-        { value: 'todo', label: 'To Do' },
-        { value: 'in_progress', label: 'In Progress' },
-        { value: 'completed', label: 'Done' },
+    let taskStatusCatalog = [
+        { value: 'todo', label: 'Belum Dikerjakan' },
+        { value: 'in_progress', label: 'Sedang Dikerjakan' },
+        { value: 'completed', label: 'Selesai' },
     ];
     const taskPriorityCatalog = [
-        { value: 'normal', label: 'Normal' },
-        { value: 'medium', label: 'Medium' },
+        { value: 'low', label: 'Rendah' },
+        { value: 'medium', label: 'Sedang' },
         { value: 'high', label: 'Tinggi' },
     ];
     const requestedStatus = new URLSearchParams(window.location.search).get('status');
-    const initialStatus = ['all', 'todo', 'in_progress', 'completed', 'overdue'].includes(requestedStatus)
+    const availableStatusTabs = new Set([...root.querySelectorAll('[data-status-tab]')].map((tab) => tab.dataset.statusTab));
+    const initialStatus = availableStatusTabs.has(requestedStatus)
         ? requestedStatus
         : 'all';
     const currentUser = {
@@ -22,7 +25,6 @@ if (root) {
         branchId: root.dataset.currentBranchId,
     };
     const isSuperAdmin = currentUser.role === 'super_admin';
-    const isManager = isSuperAdmin || currentUser.role === 'branch_admin';
     const state = {
         tasks: [],
         total: 0,
@@ -30,12 +32,13 @@ if (root) {
         pageSize: 6,
         lastPage: 1,
         metrics: { all: 0, todo: 0, in_progress: 0, completed: 0, overdue: 0 },
-        catalogs: { branches: [], divisions: [], assignees: [] },
+        catalogs: { branches: [], divisions: [], assignees: [], statuses: [] },
         requestSequence: 0,
         formMode: 'create',
         editingTaskId: null,
         selectedTaskId: null,
         editingCommentId: null,
+        editingAssignmentId: null,
         pendingDelete: null,
         filters: {
             search: '',
@@ -45,6 +48,7 @@ if (root) {
             assignee: 'all',
             personal: new URLSearchParams(window.location.search).get('personal') === '1',
             deadline: 'all',
+            priority: 'all',
             start: '',
             end: '',
         },
@@ -130,20 +134,8 @@ if (root) {
         return displayStatus(task) === 'overdue';
     }
 
-    function canChangeStatus(task) {
-        if (isSuperAdmin) {
-            return true;
-        }
-
-        if (currentUser.role === 'branch_admin') {
-            return String(task.branchId) === String(currentUser.branchId);
-        }
-
-        return currentUser.role === 'staff' && String(task.assigneeId) === String(currentUser.id);
-    }
-
     function canManageTask(task) {
-        return isManager && (isSuperAdmin || String(task.branchId) === String(currentUser.branchId));
+        return isSuperAdmin;
     }
 
     function taskById(taskId) {
@@ -174,37 +166,38 @@ if (root) {
         const selectedBranch = state.filters.branch;
         const selectedDivision = state.filters.division;
         const selectedAssignee = state.filters.assignee;
-        const selectedFormAssignee = elements.form.elements.assigneeId.value;
-        const selectedFormStatus = elements.form.elements.status.value;
-        const selectedFormPriority = elements.form.elements.priority.value;
-        const statusFilters = [
-            { value: 'all', label: 'Semua Status' },
-            ...taskStatusCatalog.map((option) => ({ value: option.value, label: option.label })),
-            { value: 'overdue', label: 'Terlambat' },
-        ];
-
-        populateSelect(document.querySelector('#task-filter-status'), statusFilters, null);
+        const selectedInitialStatus = elements.form.elements.status?.value || 'todo';
+        const selectedAssigneeIds = [...(elements.form.querySelector('[name="assignee_ids[]"]')?.selectedOptions ?? [])]
+            .map((option) => option.value);
+        taskStatusCatalog = (state.catalogs.statuses ?? []).map((status) => ({
+            value: status.slug,
+            label: status.name,
+            progress: status.progress,
+        }));
         populateSelect(document.querySelector('#task-filter-branch'), catalogOptions(state.catalogs.branches, 'id', 'name'), 'Semua Cabang');
         populateSelect(document.querySelector('#task-filter-division'), catalogOptions(state.catalogs.divisions, 'id', 'name'), 'Semua Divisi');
         populateSelect(document.querySelector('#task-filter-assignee'), catalogOptions(state.catalogs.assignees, 'id', 'name'), 'Semua PIC');
-        populateSelect(elements.form.elements.assigneeId, catalogOptions(state.catalogs.assignees, 'id', 'name'), 'Belum ditugaskan');
-        populateSelect(elements.form.elements.status, taskStatusCatalog.map((option) => ({ value: option.value, label: option.label })));
-        populateSelect(elements.form.elements.priority, taskPriorityCatalog.map((option) => ({ value: option.value, label: option.label })));
-        document.querySelector('#task-branch-options').innerHTML = state.catalogs.branches
-            .map((branch) => `<option value="${escapeHtml(branch.name)}"></option>`).join('');
-        document.querySelector('#task-division-options').innerHTML = state.catalogs.divisions
-            .map((division) => `<option value="${escapeHtml(division.name)}"></option>`).join('');
-        document.querySelector('#task-filter-status').value = state.filters.status;
+        const initialStatusSelect = elements.form.elements.status;
+        if (initialStatusSelect) {
+            initialStatusSelect.innerHTML = state.catalogs.statuses.map((status) => `
+                <option value="${escapeHtml(status.slug)}">${escapeHtml(status.name)}</option>
+            `).join('');
+            initialStatusSelect.value = state.catalogs.statuses.some((status) => status.slug === selectedInitialStatus)
+                ? selectedInitialStatus
+                : 'todo';
+        }
+        const assigneeSelect = elements.form.querySelector('[name="assignee_ids[]"]');
+        if (assigneeSelect) {
+            assigneeSelect.innerHTML = state.catalogs.assignees.map((assignee) => {
+                const branch = assignee.branch?.name ?? 'Tanpa cabang';
+                const division = assignee.division?.name ?? 'Tanpa divisi';
+                return `<option value="${escapeHtml(assignee.id)}" data-branch-id="${escapeHtml(assignee.branch_id)}" data-name="${escapeHtml(assignee.name)}" data-branch="${escapeHtml(branch)}" data-division="${escapeHtml(division)}" ${selectedAssigneeIds.includes(String(assignee.id)) ? 'selected' : ''}>${escapeHtml(assignee.name)} · ${escapeHtml(branch)} · ${escapeHtml(division)}</option>`;
+            }).join('');
+            refreshAssigneePicker(elements.form);
+        }
         document.querySelector('#task-filter-branch').value = selectedBranch === 'all' ? '' : selectedBranch;
         document.querySelector('#task-filter-division').value = selectedDivision === 'all' ? '' : selectedDivision;
         document.querySelector('#task-filter-assignee').value = selectedAssignee === 'all' ? '' : selectedAssignee;
-        elements.form.elements.assigneeId.value = selectedFormAssignee;
-        elements.form.elements.status.value = selectedFormStatus;
-        elements.form.elements.priority.value = selectedFormPriority;
-        if (!elements.form.elements.branch.value || currentUser.role === 'branch_admin') {
-            elements.form.elements.branch.value = root.dataset.currentBranchName;
-        }
-        elements.form.elements.branch.readOnly = currentUser.role === 'branch_admin';
     }
 
     function queryParameters(includePagination = true) {
@@ -217,6 +210,7 @@ if (root) {
             assignee: state.filters.assignee,
             personal: state.filters.personal ? 1 : '',
             deadline: state.filters.deadline,
+            priority: state.filters.priority,
             start: state.filters.start,
             end: state.filters.end,
         };
@@ -242,8 +236,12 @@ if (root) {
         };
         const options = { method, headers, credentials: 'same-origin' };
         if (body !== undefined) {
-            headers['Content-Type'] = 'application/json';
-            options.body = JSON.stringify(body);
+            if (body instanceof FormData) {
+                options.body = body;
+            } else {
+                headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(body);
+            }
         }
 
         const response = await fetch(url, options);
@@ -290,13 +288,14 @@ if (root) {
     }
 
     function priorityLabel(priority) {
-        return taskPriorityCatalog.find((option) => option.value === priority)?.label ?? 'Normal';
+        return taskPriorityCatalog.find((option) => option.value === priority)?.label ?? 'Rendah';
     }
 
     function renderStatusBadge(task) {
         const status = displayStatus(task);
+        const label = status === 'overdue' ? statusLabel(status) : task.statusName || statusLabel(status);
 
-        return `<span class="task-status-badge task-status-badge--${escapeHtml(status)}"><span aria-hidden="true"></span>${escapeHtml(statusLabel(status))}</span>`;
+        return `<span class="task-status-badge task-status-badge--${escapeHtml(status)}"><span aria-hidden="true"></span>${escapeHtml(label)}</span>`;
     }
 
     function renderActionMenu(task) {
@@ -314,16 +313,7 @@ if (root) {
     }
 
     function renderStatusControl(task) {
-        if (!canChangeStatus(task)) {
-            return renderStatusBadge(task);
-        }
-
-        return `
-            <label class="sr-only" for="status-${escapeHtml(task.id)}">Ubah status ${escapeHtml(task.title)}</label>
-            <select class="task-inline-status" id="status-${escapeHtml(task.id)}" data-task-status="${escapeHtml(task.id)}">
-                ${statusOptions(task.status)}
-            </select>
-        `;
+        return renderStatusBadge(task);
     }
 
     function renderTaskRow(task) {
@@ -331,9 +321,9 @@ if (root) {
             <tr>
                 <th scope="row">
                     <button class="task-title-link" type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">${escapeHtml(task.code)} ${escapeHtml(task.title)}</button>
-                    <small>${escapeHtml(task.description)}</small>
+                    <small>${escapeHtml(task.descriptionText ?? '')}</small>
                 </th>
-                <td><span class="task-assignee"><span class="task-avatar">${escapeHtml(initials(task.assigneeName))}</span><span><strong>${escapeHtml(task.assigneeName)}</strong><small>${escapeHtml(task.assigneeRole || 'PIC')}</small></span></span></td>
+                <td><span class="task-assignee"><span class="task-avatar">${escapeHtml(initials(task.assigneeName))}</span><span><strong>${escapeHtml(task.assigneeName)}</strong><small>${task.assignees.length} penerima</small></span></span></td>
                 <td>${escapeHtml(task.branchName)}</td>
                 <td>${escapeHtml(task.division)}</td>
                 <td><span class="${isTaskOverdue(task) ? 'task-deadline task-deadline--late' : 'task-deadline'}">${escapeHtml(formatDate(task.dueAt, true))}</span></td>
@@ -353,14 +343,14 @@ if (root) {
                     ${renderActionMenu(task)}
                 </div>
                 <button class="task-mobile-card__title" type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">${escapeHtml(task.title)}</button>
-                <p class="task-mobile-card__description">${escapeHtml(task.description)}</p>
+                <p class="task-mobile-card__description">${escapeHtml(task.descriptionText ?? '')}</p>
                 <div class="task-mobile-card__organization">
                     <span class="material-symbols-outlined" aria-hidden="true">domain</span>
                     ${escapeHtml(task.branchName)} <span aria-hidden="true">·</span> ${escapeHtml(task.division)}
                 </div>
                 <div class="task-mobile-card__assignee">
                     <span class="task-avatar">${escapeHtml(initials(task.assigneeName))}</span>
-                    <span><strong>${escapeHtml(task.assigneeName)}</strong><small>${escapeHtml(task.assigneeRole || 'PIC')}</small></span>
+                    <span><strong>${escapeHtml(task.assigneeName)}</strong><small>${task.assignees.length} penerima</small></span>
                 </div>
                 <div class="task-mobile-card__footer">
                     <span class="${isTaskOverdue(task) ? 'task-deadline task-deadline--late' : 'task-deadline'}">
@@ -369,7 +359,7 @@ if (root) {
                     <span class="task-priority task-priority--${escapeHtml(task.priority)}">${escapeHtml(priorityLabel(task.priority))}</span>
                 </div>
                 <div class="task-mobile-card__actions">
-                    ${canChangeStatus(task) ? `<label class="task-mobile-card__status-label">Ubah status<select data-task-status="${escapeHtml(task.id)}">${statusOptions(task.status)}</select></label>` : renderStatusBadge(task)}
+                    ${renderStatusBadge(task)}
                     <button class="button button--subtle" type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">
                         <span class="material-symbols-outlined" aria-hidden="true">forum</span> Detail &amp; Diskusi (${task.comments.length})
                     </button>
@@ -382,12 +372,31 @@ if (root) {
         const start = count === 0 ? 0 : (state.page - 1) * state.pageSize + 1;
         const end = Math.min(state.page * state.pageSize, count);
         elements.paginationSummary.textContent = `${start}–${end} dari ${count} task`;
-        elements.pagination.hidden = count <= state.pageSize;
+        elements.pagination.hidden = false;
+
+        const visiblePages = new Set([1, pageCount]);
+        for (let page = Math.max(1, state.page - 1); page <= Math.min(pageCount, state.page + 1); page += 1) {
+            visiblePages.add(page);
+        }
+
+        const pageButtons = [...visiblePages].sort((first, second) => first - second).map((page, index, pages) => {
+            const previousPage = pages[index - 1];
+            const ellipsis = previousPage && page - previousPage > 1
+                ? '<span class="task-pagination__ellipsis" aria-hidden="true">…</span>'
+                : '';
+
+            return `${ellipsis}
+                <button type="button" data-page="${page}" aria-label="Halaman ${page}" ${page === state.page ? 'aria-current="page"' : ''}>
+                    ${page}
+                </button>
+            `;
+        }).join('');
+
         elements.paginationButtons.innerHTML = `
             <button type="button" data-page="${Math.max(1, state.page - 1)}" aria-label="Halaman sebelumnya" ${state.page === 1 ? 'disabled' : ''}>
                 <span class="material-symbols-outlined" aria-hidden="true">chevron_left</span>
             </button>
-            <span>Halaman ${state.page} dari ${pageCount}</span>
+            ${pageButtons}
             <button type="button" data-page="${Math.min(pageCount, state.page + 1)}" aria-label="Halaman berikutnya" ${state.page === pageCount ? 'disabled' : ''}>
                 <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
             </button>
@@ -416,6 +425,7 @@ if (root) {
         if (state.filters.assignee !== 'all') active.push(state.catalogs.assignees.find((person) => String(person.id) === state.filters.assignee)?.name ?? 'PIC');
         if (state.filters.personal) active.push('Tugas Personal');
         if (state.filters.deadline !== 'all') active.push(document.querySelector('#task-filter-deadline').selectedOptions[0].textContent);
+        if (state.filters.priority !== 'all') active.push(document.querySelector('#task-filter-priority').selectedOptions[0].textContent);
         if (state.filters.start) active.push(`Dari ${state.filters.start}`);
         if (state.filters.end) active.push(`Sampai ${state.filters.end}`);
 
@@ -427,6 +437,28 @@ if (root) {
         elements.tableBody.innerHTML = state.tasks.map(renderTaskRow).join('');
         elements.mobileList.innerHTML = state.tasks.map(renderTaskCard).join('');
         elements.empty.hidden = state.total > 0;
+        if (state.total === 0) {
+            const hasAnyTasks = state.metrics.all > 0;
+            const canCreateTask = isSuperAdmin || (currentUser.role === 'branch_admin' && currentUser.branchId) || currentUser.role === 'staff';
+            elements.empty.innerHTML = hasAnyTasks
+                ? `
+                    <span class="material-symbols-outlined" aria-hidden="true">search_off</span>
+                    <strong>Tidak ada task yang cocok.</strong>
+                    <span>Ubah filter atau reset untuk melihat semua task.</span>
+                `
+                : `
+                    <span class="material-symbols-outlined task-empty__illustration" aria-hidden="true">description</span>
+                    <strong>Belum ada tugas yang dibuat</strong>
+                    <span>Buat tugas pertama untuk mulai mengelola pekerjaan tim.</span>
+                    ${canCreateTask ? `
+                        <button class="button button--orange task-page__create-button" type="button" data-action="open-task-form">
+                            <span class="material-symbols-outlined" aria-hidden="true">add_task</span>
+                            Buat Task Baru
+                        </button>
+                    ` : ''}
+                `;
+            elements.empty.classList.toggle('task-empty--first-task', !hasAnyTasks);
+        }
         elements.resultSummary.textContent = `Menampilkan ${state.tasks.length} dari ${state.total} task`;
         renderPagination(state.total, state.lastPage);
         renderMetrics();
@@ -452,7 +484,6 @@ if (root) {
     function setStatusFilter(status) {
         state.filters.status = status;
         state.page = 1;
-        document.querySelector('#task-filter-status').value = status;
         loadTasks();
     }
 
@@ -468,21 +499,44 @@ if (root) {
         document.querySelector('#task-form-error').hidden = true;
         document.querySelector('#task-form-title').textContent = task ? 'Edit Task' : 'Buat Task Baru';
         document.querySelector('#task-form-submit').textContent = task ? 'Simpan Perubahan' : 'Simpan Task';
+        const searchInput = elements.form.querySelector('#task-assignee-search');
+        if (searchInput) {
+            searchInput.value = '';
+        }
+        const recipientField = elements.form.querySelector('[name="assignee_ids[]"]')?.closest('.form-field');
+        if (recipientField) {
+            recipientField.hidden = Boolean(task);
+        }
+        const attachmentField = elements.form.elements.attachment?.closest('.form-field');
+        if (attachmentField) {
+            attachmentField.hidden = Boolean(task);
+            elements.form.elements.attachment.disabled = Boolean(task);
+        }
 
         if (task) {
             elements.form.elements.title.value = task.title;
             elements.form.elements.description.value = task.description ?? '';
-            elements.form.elements.branch.value = task.branchName;
-            elements.form.elements.division.value = task.division;
-            elements.form.elements.assigneeId.value = task.assigneeId ?? '';
-            elements.form.elements.dueAt.value = dateTimeInputValue(task.dueAt);
-            elements.form.elements.status.value = task.status;
+            syncRichTextEditor(elements.form);
+            elements.form.elements.due_at.value = dateTimeInputValue(task.dueAt);
             elements.form.elements.priority.value = task.priority;
+            elements.form.elements.status.closest('.form-field').hidden = true;
+            elements.form.elements.due_at.min = '';
         } else {
+            elements.form.elements.priority.value = 'low';
             elements.form.elements.status.value = 'todo';
-            elements.form.elements.priority.value = 'normal';
-            elements.form.elements.branch.value = root.dataset.currentBranchName;
+            elements.form.elements.status.closest('.form-field').hidden = false;
+            const now = new Date(Date.now() + 60_000);
+            elements.form.elements.due_at.min = dateTimeInputValue(now.toISOString());
+            const assigneeSelect = elements.form.querySelector('[name="assignee_ids[]"]');
+            if (assigneeSelect && currentUser.role === 'branch_admin') {
+                [...assigneeSelect.options].forEach((option) => {
+                    option.hidden = option.dataset.branchId !== currentUser.branchId;
+                });
+            }
         }
+        elements.form.elements.priority.dispatchEvent(new Event('change', { bubbles: true }));
+        syncRichTextEditor(elements.form);
+        refreshAssigneePicker(elements.form);
 
         if (!elements.formDialog.open) {
             elements.formDialog.showModal();
@@ -500,19 +554,8 @@ if (root) {
             return;
         }
 
-        const taskData = {
-            title: form.elements.title.value.trim(),
-            description: form.elements.description.value.trim(),
-            branch: form.elements.branch.value.trim(),
-            division: form.elements.division.value,
-            assignee_id: form.elements.assigneeId.value || null,
-            due_at: form.elements.dueAt.value || null,
-            status: form.elements.status.value,
-            priority: form.elements.priority.value,
-        };
-
-        if (!taskData.title || !taskData.branch || !taskData.division) {
-            error.textContent = 'Lengkapi judul, cabang, dan divisi task.';
+        if (!form.elements.title.value.trim()) {
+            error.textContent = 'Judul task wajib diisi.';
             error.hidden = false;
             return;
         }
@@ -524,6 +567,14 @@ if (root) {
             const url = isEditing
                 ? `${root.dataset.baseUrl}/${state.editingTaskId}`
                 : root.dataset.baseUrl;
+            const taskData = isEditing
+                ? {
+                    title: form.elements.title.value.trim(),
+                    description: form.elements.description.value.trim(),
+                    due_at: form.elements.due_at.value,
+                    priority: form.elements.priority.value,
+                }
+                : new FormData(form);
             const result = await apiRequest(url, {
                 method: isEditing ? 'PATCH' : 'POST',
                 body: taskData,
@@ -538,10 +589,11 @@ if (root) {
         } finally {
             submitButton.disabled = false;
         }
+
     }
 
     function renderComment(comment) {
-        const canEdit = String(comment.authorId) === String(currentUser.id) || isSuperAdmin;
+        const canEdit = String(comment.authorId) === String(currentUser.id) || isSuperAdmin || currentUser.role === 'branch_admin';
 
         return `
             <article class="task-comment">
@@ -558,15 +610,34 @@ if (root) {
     function renderTaskDetails(task) {
         document.querySelector('#task-detail-code').textContent = task.code;
         document.querySelector('#task-detail-title').textContent = task.title;
-        const statusContent = canChangeStatus(task)
-            ? `<label class="task-detail-status">Status<select data-task-status="${escapeHtml(task.id)}">${statusOptions(task.status)}</select></label>`
-            : renderStatusBadge(task);
-        const comments = task.comments.map(renderComment).join('');
-        const editingComment = task.comments.find((comment) => comment.id === state.editingCommentId);
+        const assignments = task.assignees.map((assignment) => {
+            const comments = assignment.comments.map(renderComment).join('');
+            const editingComment = assignment.comments.find((comment) => String(comment.id) === String(state.editingCommentId));
+            const statusControl = `<label class="task-detail-status">Progres<select data-task-status="${escapeHtml(task.id)}" data-assignment-id="${escapeHtml(assignment.id)}">${statusOptions(assignment.status)}</select></label>`;
+            const commentForm = `
+                <form class="task-comment-form" data-comment-form data-assignment-id="${escapeHtml(assignment.id)}">
+                    <label for="task-comment-input-${escapeHtml(assignment.id)}">${editingComment ? 'Edit komentar' : 'Tulis komentar'}</label>
+                    <textarea id="task-comment-input-${escapeHtml(assignment.id)}" name="comment" rows="3" maxlength="1000" required placeholder="Bagikan pembaruan atau catatan…">${escapeHtml(editingComment?.text ?? '')}</textarea>
+                    <p class="task-comment-error" data-comment-error role="alert" hidden></p>
+                    <div><button class="button button--orange" type="submit">${editingComment ? 'Simpan Komentar' : 'Kirim Komentar'}</button>${editingComment ? '<button class="button button--subtle" type="button" data-comment-action="cancel-edit">Batal</button>' : ''}</div>
+                </form>
+            `;
+
+            return `
+                <section class="task-assignment" aria-label="Progres ${escapeHtml(assignment.name)}">
+                    <div class="task-assignment__header">
+                        <div><strong>${escapeHtml(assignment.name)}</strong><small>${escapeHtml(assignment.branch)} · ${escapeHtml(assignment.division)}</small></div>
+                        ${statusControl}
+                    </div>
+                    <div class="task-comments__list">${comments || '<p class="task-comments__empty">Belum ada komentar pada penugasan ini.</p>'}</div>
+                    ${commentForm}
+                </section>
+            `;
+        }).join('');
 
         document.querySelector('#task-detail-content').innerHTML = `
             <section class="task-detail-summary">
-                <p class="task-detail-description">${escapeHtml(task.description || 'Belum ada deskripsi.')}</p>
+                <div class="task-detail-description">${task.description || 'Belum ada deskripsi.'}</div>
                 <dl class="task-detail-grid">
                     <div><dt>Ditugaskan ke</dt><dd>${escapeHtml(task.assigneeName)}</dd></div>
                     <div><dt>Dibuat oleh</dt><dd>${escapeHtml(task.creator)}</dd></div>
@@ -575,20 +646,14 @@ if (root) {
                     <div><dt>Tenggat</dt><dd>${escapeHtml(formatDate(task.dueAt, true))}</dd></div>
                     <div><dt>Prioritas</dt><dd>${escapeHtml(priorityLabel(task.priority))}</dd></div>
                     <div><dt>Dibuat</dt><dd>${escapeHtml(formatDate(task.createdAt, true))}</dd></div>
-                    <div><dt>Status</dt><dd>${statusContent}</dd></div>
+                    <div><dt>Status keseluruhan</dt><dd>${renderStatusBadge(task)}</dd></div>
                 </dl>
+                <div class="task-attachment-list">${task.attachments.map((attachment) => `<a href="${escapeHtml(attachment.url)}"><span class="material-symbols-outlined" aria-hidden="true">attach_file</span>${escapeHtml(attachment.name)}</a>`).join('')}</div>
                 ${canManageTask(task) ? `<div class="task-detail-actions"><button class="button button--subtle" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}">Edit task</button><button class="button button--danger" type="button" data-task-action="delete" data-task-id="${escapeHtml(task.id)}">Hapus task</button></div>` : ''}
             </section>
             <section class="task-comments" aria-labelledby="task-comments-title">
-                <div class="task-comments__heading"><h3 id="task-comments-title">Diskusi &amp; Komentar</h3><span>${task.comments.length}</span></div>
-                <div class="task-comments__list">${comments || '<p class="task-comments__empty">Belum ada komentar pada task ini.</p>'}</div>
-                <form class="task-comment-form" data-comment-form>
-                    <label for="task-comment-input">${editingComment ? 'Edit komentar' : 'Tulis komentar'}</label>
-                    <textarea id="task-comment-input" name="comment" rows="3" maxlength="1000" required placeholder="Bagikan pembaruan atau catatan…">${escapeHtml(editingComment?.text ?? '')}</textarea>
-                    <p class="task-comment-error" data-comment-error role="alert" hidden></p>
-                    <div><button class="button button--orange" type="submit">${editingComment ? 'Simpan Komentar' : 'Kirim Komentar'}</button>${editingComment ? '<button class="button button--subtle" type="button" data-comment-action="cancel-edit">Batal</button>' : ''}</div>
-                    <small>Komentar disimpan ke database operasional.</small>
-                </form>
+                <div class="task-comments__heading"><h3 id="task-comments-title">Progres &amp; komentar per penerima</h3><span>${task.comments.length}</span></div>
+                <div class="task-assignment-list">${assignments || '<p class="task-comments__empty">Belum ada penerima.</p>'}</div>
             </section>
         `;
     }
@@ -611,7 +676,7 @@ if (root) {
 
         if (type === 'comment') {
             const comment = task.comments.find((entry) => String(entry.id) === String(commentId));
-            if (!comment || (String(comment.authorId) !== String(currentUser.id) && !isSuperAdmin)) {
+            if (!comment || (String(comment.authorId) !== String(currentUser.id) && !isSuperAdmin && currentUser.role !== 'branch_admin')) {
                 notify('Anda hanya dapat menghapus komentar sendiri.', 'error');
                 return;
             }
@@ -661,17 +726,17 @@ if (root) {
         }
     }
 
-    async function updateTaskStatus(taskId, status) {
+    async function updateTaskStatus(taskId, assignmentId, status) {
         const task = taskById(taskId);
-        if (!task || !canChangeStatus(task)) {
-            notify('Anda tidak memiliki izin untuk mengubah status task ini.', 'error');
+        if (!task || !task.assignees.some((assignment) => String(assignment.id) === String(assignmentId))) {
+            notify('Penugasan tidak tersedia.', 'error');
             return;
         }
 
         try {
             const result = await apiRequest(`${root.dataset.baseUrl}/${task.id}/status`, {
                 method: 'PATCH',
-                body: { status },
+                body: { status, task_assignee_id: assignmentId },
             });
             notify(result.message);
             await loadTasks();
@@ -695,6 +760,7 @@ if (root) {
         const input = form.elements.comment;
         const value = input.value.trim();
         const error = form.querySelector('[data-comment-error]');
+        const assignmentId = form.dataset.assignmentId;
 
         error.hidden = true;
         if (!task || !value) {
@@ -705,7 +771,11 @@ if (root) {
 
         if (state.editingCommentId) {
             const comment = task.comments.find((entry) => String(entry.id) === String(state.editingCommentId));
-            if (!comment || (String(comment.authorId) !== String(currentUser.id) && !isSuperAdmin)) {
+            if (
+                !comment
+                || String(comment.assignmentId) !== String(assignmentId)
+                || (String(comment.authorId) !== String(currentUser.id) && !isSuperAdmin && currentUser.role !== 'branch_admin')
+            ) {
                 error.textContent = 'Anda tidak dapat mengubah komentar ini.';
                 error.hidden = false;
                 return;
@@ -721,9 +791,10 @@ if (root) {
                 : `${root.dataset.baseUrl}/${task.id}/comments`;
             const result = await apiRequest(url, {
                 method: editing ? 'PATCH' : 'POST',
-                body: { body: value },
+                body: editing ? { body: value } : { body: value, task_assignee_id: assignmentId },
             });
             state.editingCommentId = null;
+            state.editingAssignmentId = null;
             notify(result.message);
             await loadTasks();
             const refreshedTask = taskById(task.id);
@@ -747,17 +818,19 @@ if (root) {
 
         const isOwner = String(comment.authorId) === String(currentUser.id);
         if (action === 'edit') {
-            if (!isOwner && !isSuperAdmin) {
+            if (!isOwner && !isSuperAdmin && currentUser.role !== 'branch_admin') {
                 notify('Anda hanya dapat mengubah komentar sendiri.', 'error');
                 return;
             }
             state.editingCommentId = String(comment.id);
+            state.editingAssignmentId = String(comment.assignmentId);
             renderTaskDetails(task);
-            document.querySelector('#task-comment-input').focus();
+            document.querySelector(`#task-comment-input-${CSS.escape(state.editingAssignmentId)}`)?.focus();
         } else if (action === 'delete') {
             requestDelete('comment', task.id, comment.id);
         } else if (action === 'cancel-edit') {
             state.editingCommentId = null;
+            state.editingAssignmentId = null;
             renderTaskDetails(task);
         }
     }
@@ -782,15 +855,16 @@ if (root) {
             assignee: 'all',
             personal: false,
             deadline: 'all',
+            priority: 'all',
             start: '',
             end: '',
         };
         document.querySelector('#task-search').value = '';
-        document.querySelector('#task-filter-status').value = 'all';
         document.querySelector('#task-filter-branch').value = 'all';
         document.querySelector('#task-filter-division').value = 'all';
         document.querySelector('#task-filter-assignee').value = 'all';
         document.querySelector('#task-filter-deadline').value = 'all';
+        document.querySelector('#task-filter-priority').value = 'all';
         document.querySelector('#task-filter-start').value = '';
         document.querySelector('#task-filter-end').value = '';
         state.page = 1;
@@ -831,12 +905,13 @@ if (root) {
 
     document.querySelector('#task-filters').addEventListener('change', (event) => {
         const target = event.target;
-        if (target.id === 'task-filter-status') state.filters.status = target.value;
         if (target.id === 'task-filter-branch') state.filters.branch = target.value || 'all';
-        if (target.id === 'task-filter-division') state.filters.division = target.value || 'all';
-        if (target.id === 'task-filter-assignee') state.filters.assignee = target.value || 'all';
-        if (target.id === 'task-filter-deadline') state.filters.deadline = target.value;
-        else if (!['task-filter-status', 'task-filter-branch', 'task-filter-division', 'task-filter-assignee'].includes(target.id)) return;
+        else if (target.id === 'task-filter-division') state.filters.division = target.value || 'all';
+        else if (target.id === 'task-filter-assignee') state.filters.assignee = target.value || 'all';
+        else if (target.id === 'task-filter-deadline') state.filters.deadline = target.value;
+        else if (target.id === 'task-filter-priority') state.filters.priority = target.value;
+        else return;
+
         state.page = 1;
         loadTasks();
     });
@@ -890,7 +965,7 @@ if (root) {
     root.addEventListener('change', (event) => {
         const select = event.target.closest('[data-task-status]');
         if (select) {
-            updateTaskStatus(select.dataset.taskStatus, select.value);
+            updateTaskStatus(select.dataset.taskStatus, select.dataset.assignmentId, select.value);
         }
     });
 
@@ -914,7 +989,7 @@ if (root) {
     elements.detailDialog.addEventListener('change', (event) => {
         const select = event.target.closest('[data-task-status]');
         if (select) {
-            updateTaskStatus(select.dataset.taskStatus, select.value);
+            updateTaskStatus(select.dataset.taskStatus, select.dataset.assignmentId, select.value);
         }
     });
 

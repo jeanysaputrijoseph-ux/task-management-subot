@@ -30,6 +30,7 @@ class AuthController extends Controller
         $attemptCredentials = [
             $identityColumn => $identifier,
             'password' => $credentials['password'],
+            'is_active' => true,
         ];
 
         if (! Auth::attempt($attemptCredentials)) {

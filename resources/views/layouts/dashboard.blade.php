@@ -11,7 +11,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
-<body class="dashboard-body {{ request()->routeIs('dashboard') || request()->routeIs('tasks.*') ? 'dashboard-body--enlarged' : '' }}">
+<body class="dashboard-body">
     <div class="app-shell" id="app-shell">
         <aside class="sidebar" id="desktop-sidebar" aria-label="Sidebar dashboard">
             <div class="sidebar__top">
@@ -21,9 +21,20 @@
                 <x-dashboard.navigation />
             </div>
             <div class="sidebar__bottom">
-                <div class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</div>
-                <div class="sidebar__profile-copy"><strong>{{ auth()->user()->name }}</strong><small>{{ \Illuminate\Support\Str::title(str_replace('_', ' ', auth()->user()->role)) }}</small></div>
-                <form method="POST" action="{{ route('logout') }}">@csrf<button class="sidebar__profile-icon logout-button" type="submit" aria-label="Keluar"><span class="material-symbols-outlined" aria-hidden="true">logout</span></button></form>
+                <details class="sidebar-profile-menu">
+                    <summary class="sidebar-profile-menu__trigger">
+                        <span class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</span>
+                        <span class="sidebar__profile-copy"><strong>{{ auth()->user()->name }}</strong><small>{{ \Illuminate\Support\Str::title(str_replace('_', ' ', auth()->user()->role)) }}</small></span>
+                        <span class="material-symbols-outlined sidebar-profile-menu__chevron" aria-hidden="true">expand_more</span>
+                    </summary>
+                    <div class="sidebar-profile-menu__content">
+                        <a href="{{ route('profile.edit') }}"><span class="material-symbols-outlined" aria-hidden="true">person</span>Profile</a>
+                        <form method="POST" action="{{ route('logout') }}">
+                            @csrf
+                            <button type="submit"><span class="material-symbols-outlined" aria-hidden="true">logout</span>Logout</button>
+                        </form>
+                    </div>
+                </details>
             </div>
             <button type="button" class="sidebar__collapse" data-action="toggle-sidebar" aria-label="Ciutkan sidebar" title="Ciutkan sidebar">
                 <span class="material-symbols-outlined" aria-hidden="true">left_panel_close</span>
@@ -40,11 +51,21 @@
                     <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
             </div>
-            <div class="mobile-drawer__profile">
-                <div class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</div>
-                <div><strong>{{ auth()->user()->name }}</strong><small>{{ \Illuminate\Support\Str::title(str_replace('_', ' ', auth()->user()->role)) }}</small></div>
-            </div>
             <x-dashboard.navigation variant="mobile" />
+            <details class="mobile-drawer__profile sidebar-profile-menu">
+                <summary class="sidebar-profile-menu__trigger">
+                    <span class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</span>
+                    <span class="sidebar__profile-copy"><strong>{{ auth()->user()->name }}</strong><small>{{ \Illuminate\Support\Str::title(str_replace('_', ' ', auth()->user()->role)) }}</small></span>
+                    <span class="material-symbols-outlined sidebar-profile-menu__chevron" aria-hidden="true">expand_more</span>
+                </summary>
+                <div class="sidebar-profile-menu__content">
+                    <a href="{{ route('profile.edit') }}"><span class="material-symbols-outlined" aria-hidden="true">person</span>Profile</a>
+                    <form method="POST" action="{{ route('logout') }}">
+                        @csrf
+                        <button type="submit"><span class="material-symbols-outlined" aria-hidden="true">logout</span>Logout</button>
+                    </form>
+                </div>
+            </details>
         </aside>
 
         <div class="workspace">
@@ -56,28 +77,12 @@
                     <a class="brand brand--mobile" href="{{ route('dashboard') }}">
                         <img class="brand__logo" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
                     </a>
-                    <div class="breadcrumb"><span class="material-symbols-outlined" aria-hidden="true">home</span><span>/</span><span>Sukarobot Operations</span>@if (request()->routeIs('tasks.*'))<span>/</span><span>Task Management</span>@endif</div>
-                    <span class="sync-status"><span class="material-symbols-outlined" aria-hidden="true">database</span> Database Operasional</span>
+                    <div class="breadcrumb"><span class="material-symbols-outlined" aria-hidden="true">home</span><span>/</span><span>@if (request()->routeIs('tasks.*'))Manajemen Tugas @elseif (request()->routeIs('users.*'))Manajemen Pengguna @elseif (request()->routeIs('settings.*'))Pengaturan @else Dashboard @endif</span></div>
                 </div>
                 <div class="topbar__actions">
                     <a class="icon-button notification-button" href="{{ route('tasks.index', ['status' => 'overdue']) }}" aria-label="Lihat tugas terlambat" title="Tugas terlambat">
                         <span class="material-symbols-outlined" aria-hidden="true">notifications</span>
                     </a>
-                    @unless (request()->routeIs('dashboard'))
-                        @unless (request()->routeIs('tasks.*'))
-                            <button class="button button--teal topbar__users" type="button" data-action="open-users">
-                                <span class="material-symbols-outlined" aria-hidden="true">group_add</span><span>Tambah Pengguna</span>
-                            </button>
-                        @endunless
-                        @if (auth()->user()->isSuperAdmin() || (auth()->user()->role === 'branch_admin' && auth()->user()->branch_id))
-                            <button class="button button--orange topbar__create" type="button" data-action="open-task-form">
-                                <span class="material-symbols-outlined" aria-hidden="true">add_task</span><span>Buat Task</span>
-                            </button>
-                        @endif
-                    @endunless
-                    @unless (request()->routeIs('dashboard'))
-                        <span class="profile-avatar profile-avatar--button" aria-label="{{ auth()->user()->name }}">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</span>
-                    @endunless
                 </div>
             </header>
 
@@ -88,9 +93,8 @@
 
         <nav class="mobile-bottom-nav" aria-label="Navigasi cepat">
             <a href="{{ route('dashboard') }}" @if (request()->routeIs('dashboard')) aria-current="page" @endif><span class="material-symbols-outlined" aria-hidden="true">dashboard</span><span>Dashboard</span></a>
-            <a href="{{ route('tasks.index') }}" @if (request()->routeIs('tasks.*')) aria-current="page" @endif><span class="material-symbols-outlined" aria-hidden="true">assignment</span><span>Tasks</span></a>
+            <a href="{{ route('tasks.index') }}" @if (request()->routeIs('tasks.*')) aria-current="page" @endif><span class="material-symbols-outlined" aria-hidden="true">assignment</span><span>Tugas</span></a>
             <a href="{{ route('dashboard') }}#distribution"><span class="material-symbols-outlined" aria-hidden="true">insights</span><span>Reports</span></a>
-            <form method="POST" action="{{ route('logout') }}">@csrf<button type="submit"><span class="material-symbols-outlined" aria-hidden="true">logout</span><span>Keluar</span></button></form>
         </nav>
     </div>
 
