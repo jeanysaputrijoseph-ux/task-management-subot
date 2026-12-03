@@ -10,11 +10,22 @@ class Branch extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['name', 'is_active'];
+    protected $fillable = ['name', 'code', 'address', 'phone', 'email', 'description', 'is_active'];
+
+    protected $hidden = ['active_name'];
+
+    protected $attributes = ['is_active' => true];
 
     protected function casts(): array
     {
         return ['is_active' => 'boolean'];
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (Branch $branch): void {
+            $branch->active_name = $branch->is_active ? $branch->name : null;
+        });
     }
 
     public function tasks(): HasMany
@@ -25,5 +36,20 @@ class Branch extends Model
     public function users(): HasMany
     {
         return $this->hasMany(User::class);
+    }
+
+    public function divisions(): HasMany
+    {
+        return $this->hasMany(Division::class);
+    }
+
+    public function activities(): HasMany
+    {
+        return $this->hasMany(ActivityLog::class);
+    }
+
+    public function taskAssignments(): HasMany
+    {
+        return $this->hasMany(TaskAssignee::class);
     }
 }

@@ -15,6 +15,28 @@ class UserManagementTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_super_admin_sees_user_actions_in_order_with_distinct_button_styles(): void
+    {
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        [$branch, $division] = $this->createOrganization();
+        $this->createStaff('action-styles', $branch, $division);
+
+        $this->actingAs($superAdmin)->get(route('users.index'))
+            ->assertOk()
+            ->assertSeeInOrder([
+                'class="users-row-actions"',
+                'class="button button--slate"',
+                'data-action="view-user-details"',
+                '>Lihat</button>',
+                'class="button button--primary-blue"',
+                '>Ubah</a>',
+                'class="button button--amber"',
+                '>Nonaktifkan</button>',
+                'class="button button--danger"',
+                '>Hapus</button>',
+            ], false);
+    }
+
     public function test_super_admin_sees_users_across_branches_and_scoped_database_summaries(): void
     {
         $superAdmin = User::factory()->create(['name' => 'Global Admin', 'role' => 'super_admin']);
@@ -28,9 +50,11 @@ class UserManagementTest extends TestCase
 
         $this->actingAs($superAdmin)->get(route('users.index'))
             ->assertOk()
-            ->assertSee('User Management')
+            ->assertSee('Manajemen Pengguna')
             ->assertSee('Tasik Employee')
             ->assertSee('Bogor Employee')
+            ->assertSee('<span class="users-avatar" aria-hidden="true">T</span>', false)
+            ->assertSee('<span class="users-avatar" aria-hidden="true">B</span>', false)
             ->assertViewHas('metrics', fn (array $metrics): bool => $metrics === [
                 'total' => 3,
                 'active' => 2,
@@ -66,7 +90,10 @@ class UserManagementTest extends TestCase
             ->assertViewHas('metrics', fn (array $metrics): bool => $metrics['total'] === 1);
 
         $this->get(route('users.show', $otherEmployee))->assertNotFound();
-        $this->get(route('users.show', $ownEmployee))->assertOk()->assertSee('Visible Employee');
+        $this->get(route('users.show', $ownEmployee))
+            ->assertOk()
+            ->assertSee('Visible Employee')
+            ->assertSee('<span class="users-avatar users-avatar--large" aria-hidden="true">V</span>', false);
     }
 
     public function test_karyawan_cannot_access_user_management_or_create_users(): void
@@ -94,8 +121,36 @@ class UserManagementTest extends TestCase
         $this->assertTrue(Hash::check($payload['password'], $user->password));
         $this->assertDatabaseHas('activity_logs', [
             'user_id' => $superAdmin->id,
+            'branch_id' => $branch->id,
             'action' => 'user.created',
         ]);
+    }
+
+    public function test_super_admin_cannot_create_users_with_passwords_outside_eight_to_twelve_characters(): void
+    {
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        [$branch, $division] = $this->createOrganization();
+
+        $this->actingAs($superAdmin)->post(route('users.store'), $this->userPayload(
+            'short-password-user',
+            $branch,
+            $division,
+            ['password' => 'short77', 'password_confirmation' => 'short77'],
+        ))->assertSessionHasErrors([
+            'password' => 'Kata sandi minimal 8 karakter.',
+        ]);
+
+        $this->post(route('users.store'), $this->userPayload(
+            'long-password-user',
+            $branch,
+            $division,
+            ['password' => 'longpassword1', 'password_confirmation' => 'longpassword1'],
+        ))->assertSessionHasErrors([
+            'password' => 'Kata sandi maksimal 12 karakter.',
+        ]);
+
+        $this->assertDatabaseMissing('users', ['username' => 'short-password-user']);
+        $this->assertDatabaseMissing('users', ['username' => 'long-password-user']);
     }
 
     public function test_super_admin_can_create_a_branch_admin_account(): void
@@ -117,22 +172,50 @@ class UserManagementTest extends TestCase
         ]);
     }
 
-    public function test_user_creation_creates_a_division_when_it_is_not_in_the_catalog(): void
+    public function test_user_creation_rejects_a_division_that_is_not_in_the_catalog(): void
     {
         $superAdmin = User::factory()->create(['role' => 'super_admin']);
         [$branch, $division] = $this->createOrganization();
         $payload = $this->userPayload('new-division-user', $branch, $division, [
-            'division' => 'Customer Success',
+            'division_id' => 99999,
         ]);
 
         $this->actingAs($superAdmin)->post(route('users.store'), $payload)
-            ->assertRedirect(route('users.index'));
+            ->assertSessionHasErrors(['division_id']);
 
-        $createdDivision = Division::query()->where('name', 'Customer Success')->firstOrFail();
-        $this->assertDatabaseHas('users', [
-            'username' => $payload['username'],
-            'division_id' => $createdDivision->id,
+        $this->assertDatabaseMissing('users', ['username' => $payload['username']]);
+        $this->assertDatabaseCount('divisions', 1);
+    }
+
+    public function test_user_must_be_assigned_to_a_division_in_the_selected_branch(): void
+    {
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        [$branch, $division] = $this->createOrganization();
+        [$otherBranch, $otherDivision] = $this->createOrganization('Bogor', 'Support');
+        $payload = $this->userPayload('cross-branch-division-user', $branch, $division, [
+            'division_id' => $otherDivision->id,
         ]);
+
+        $this->actingAs($superAdmin)->post(route('users.store'), $payload)
+            ->assertSessionHasErrors(['division_id']);
+
+        $this->assertDatabaseMissing('users', ['username' => $payload['username']]);
+        $this->assertSame($branch->id, $division->branch_id);
+        $this->assertSame($otherBranch->id, $otherDivision->branch_id);
+    }
+
+    public function test_super_admin_user_form_disables_division_until_a_branch_is_selected(): void
+    {
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        $this->createOrganization('Sukabumi', 'IT');
+        $this->createOrganization('Bogor', 'IT');
+
+        $response = $this->actingAs($superAdmin)->get(route('users.index'));
+
+        $response->assertOk()
+            ->assertSee('data-user-division-select data-selected-division="" disabled', false)
+            ->assertSee('<option value="">Pilih cabang terlebih dahulu</option>', false)
+            ->assertSee('<template data-user-division-options>', false);
     }
 
     public function test_branch_admin_can_create_employees_only_in_own_branch(): void
@@ -157,7 +240,7 @@ class UserManagementTest extends TestCase
         $payload['username'] = 'wrong-branch-employee';
         $payload['email'] = 'wrong-branch@example.test';
         $payload['branch_id'] = $otherBranch->id;
-        $payload['division'] = $otherDivision->name;
+        $payload['division_id'] = $otherDivision->id;
 
         $this->post(route('users.store'), $payload)->assertSessionHasErrors('branch_id');
         $this->assertDatabaseMissing('users', ['username' => 'wrong-branch-employee']);
@@ -165,7 +248,7 @@ class UserManagementTest extends TestCase
         $payload['username'] = 'unauthorized-branch-admin';
         $payload['email'] = 'unauthorized-admin@example.test';
         $payload['branch_id'] = $ownBranch->id;
-        $payload['division'] = $ownDivision->name;
+        $payload['division_id'] = $ownDivision->id;
         $payload['role'] = 'branch_admin';
 
         $this->post(route('users.store'), $payload)->assertSessionHasErrors('role');
@@ -213,7 +296,7 @@ class UserManagementTest extends TestCase
             'email' => $user->email,
             'role' => 'staff',
             'branch_id' => $branch->id,
-            'division' => $division->name,
+            'division_id' => $division->id,
             'password' => '',
             'password_confirmation' => '',
         ])->assertRedirect(route('users.index'));
@@ -242,7 +325,7 @@ class UserManagementTest extends TestCase
             'email' => $employee->email,
             'role' => 'staff',
             'branch_id' => $ownBranch->id,
-            'division' => $ownDivision->name,
+            'division_id' => $ownDivision->id,
             'password' => '',
             'password_confirmation' => '',
         ])->assertRedirect(route('users.index'));
@@ -255,7 +338,7 @@ class UserManagementTest extends TestCase
             'email' => $employee->email,
             'role' => 'branch_admin',
             'branch_id' => $otherBranch->id,
-            'division' => $otherDivision->name,
+            'division_id' => $otherDivision->id,
             'password' => '',
             'password_confirmation' => '',
         ])->assertSessionHasErrors(['role', 'branch_id']);
@@ -299,6 +382,45 @@ class UserManagementTest extends TestCase
         $this->assertModelExists($selectedUser);
     }
 
+    public function test_search_returns_matching_users_when_other_filter_values_are_empty(): void
+    {
+        $superAdmin = User::factory()->create(['name' => 'Global Admin', 'role' => 'super_admin']);
+        [$branch, $division] = $this->createOrganization();
+        $this->createStaff('operator-search', $branch, $division, ['name' => 'Operator One']);
+
+        $this->actingAs($superAdmin)->get(route('users.index', [
+            'q' => 'Operator',
+            'role' => '',
+            'branch' => '',
+            'division' => '',
+            'status' => '',
+            'per_page' => 10,
+        ]))
+            ->assertOk()
+            ->assertSee('Operator One')
+            ->assertDontSee('Pengguna tidak ditemukan.')
+            ->assertViewHas('users', fn ($users): bool => $users->total() === 1);
+    }
+
+    public function test_user_table_headers_remain_visible_when_filters_return_no_matches(): void
+    {
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+
+        $this->actingAs($superAdmin)->get(route('users.index', ['status' => 'inactive']))
+            ->assertOk()
+            ->assertSeeInOrder([
+                'Informasi Pengguna',
+                'Email',
+                'Peran',
+                'Cabang',
+                'Divisi',
+                'Status Akun',
+                'Tanggal Bergabung',
+                'Aksi',
+            ])
+            ->assertSee('Pengguna tidak ditemukan.');
+    }
+
     public function test_user_list_paginates_with_stable_page_contents(): void
     {
         $superAdmin = User::factory()->create(['role' => 'super_admin']);
@@ -313,12 +435,17 @@ class UserManagementTest extends TestCase
         $this->actingAs($superAdmin)->get(route('users.index', ['per_page' => 10]))
             ->assertOk()
             ->assertViewHas('users', fn ($users): bool => $users->total() === 13 && $users->count() === 10)
-            ->assertSee('Page User 01');
+            ->assertSee('Page User 01')
+            ->assertSee('Baris per halaman')
+            ->assertSee('1–10 dari 13 pengguna')
+            ->assertSee('data-page="2"', false);
 
         $this->get(route('users.index', ['per_page' => 10, 'page' => 2]))
             ->assertOk()
             ->assertViewHas('users', fn ($users): bool => $users->total() === 13 && $users->count() === 3)
-            ->assertSee('Page User 12');
+            ->assertSee('Page User 12')
+            ->assertSee('11–13 dari 13 pengguna')
+            ->assertSee('aria-current="page"', false);
     }
 
     public function test_user_status_can_be_changed_and_current_super_admin_cannot_disable_themselves(): void
@@ -423,8 +550,8 @@ class UserManagementTest extends TestCase
      */
     private function createOrganization(string $branchName = 'Tasikmalaya', string $divisionName = 'Operations'): array
     {
-        $branch = Branch::query()->create(['name' => $branchName]);
-        $division = Division::query()->create(['name' => $divisionName]);
+        $branch = $this->createTestBranch($branchName);
+        $division = $this->createTestDivision($branch, $divisionName);
 
         return [$branch, $division];
     }
@@ -456,9 +583,9 @@ class UserManagementTest extends TestCase
             'email' => $username.'@example.test',
             'role' => 'staff',
             'branch_id' => $branch->id,
-            'division' => $division->name,
-            'password' => 'secure-password-123',
-            'password_confirmation' => 'secure-password-123',
+            'division_id' => $division->id,
+            'password' => 'Secure12345!',
+            'password_confirmation' => 'Secure12345!',
         ], $overrides);
     }
 }

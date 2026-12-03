@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ActivityLog;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -34,18 +35,52 @@ class AuthController extends Controller
         ];
 
         if (! Auth::attempt($attemptCredentials)) {
+            ActivityLog::query()->create([
+                'object_type' => 'authentication',
+                'action' => 'auth.login_failed',
+                'description' => 'percobaan login gagal',
+                'result' => 'failed',
+                'metadata' => [
+                    'identifier_type' => $identityColumn,
+                    'ip_address' => $request->ip(),
+                ],
+            ]);
             throw ValidationException::withMessages([
                 'email' => 'Username/email atau kata sandi tidak sesuai.',
             ]);
         }
 
         $request->session()->regenerate();
+        ActivityLog::query()->create([
+            'user_id' => Auth::id(),
+            'branch_id' => Auth::user()?->branch_id,
+            'actor_role' => Auth::user()?->role,
+            'object_type' => 'authentication',
+            'object_id' => Auth::id(),
+            'action' => 'auth.login_success',
+            'description' => 'login berhasil',
+            'result' => 'success',
+            'metadata' => ['ip_address' => $request->ip()],
+        ]);
 
         return redirect()->intended(route('dashboard'));
     }
 
     public function destroy(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        if ($user) {
+            ActivityLog::query()->create([
+                'user_id' => $user->id,
+                'branch_id' => $user->branch_id,
+                'actor_role' => $user->role,
+                'object_type' => 'authentication',
+                'object_id' => $user->id,
+                'action' => 'auth.logout',
+                'description' => 'logout dari aplikasi',
+                'result' => 'success',
+            ]);
+        }
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();

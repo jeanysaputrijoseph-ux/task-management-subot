@@ -2,8 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\Branch;
-use App\Models\Division;
 use App\Models\Task;
 use App\Models\TaskAssignee;
 use App\Models\TaskStatus;
@@ -25,7 +23,8 @@ class DashboardTest extends TestCase
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Selamat')
-            ->assertSee('<strong>Super Admin</strong>!', false)
+            ->assertSee(', Super Admin!', false)
+            ->assertDontSee('<strong>Super Admin</strong>!', false)
             ->assertSee('👋')
             ->assertSee('calendar_today')
             ->assertSee('dashboard-welcome-card', false)
@@ -43,10 +42,13 @@ class DashboardTest extends TestCase
             ->assertSee('Seret File ke sini atau', false)
             ->assertSee('cloud_upload', false)
             ->assertSee('data-assignee-picker', false)
+            ->assertSee('class="form-field assignee-picker" data-assignee-picker', false)
+            ->assertSee('data-assignee-search-url="'.route('tasks.assignees').'"', false)
             ->assertSee('data-task-initial-status', false)
             ->assertDontSee('name="personal"', false)
+            ->assertSee('id="branch-filter"', false)
             ->assertSee('Simpan Task')
-            ->assertSee('<div class="sidebar__profile-copy"><strong>Super Admin</strong><small>Super Admin</small></div>', false)
+            ->assertSee('<span class="sidebar__profile-copy"><strong>Super Admin</strong><small>Super Admin</small></span>', false)
             ->assertSee('Belum ada task')
             ->assertDontSee('MOCK DATA')
             ->assertSee('Total Tugas')
@@ -63,15 +65,34 @@ class DashboardTest extends TestCase
                 'Users Management',
                 'Organization',
                 'Branch Management',
-                'Division Management',
                 'Monitoring',
                 'Reports & Analytics',
                 'Audit Trail',
                 'Preference',
                 'Settings',
             ])
+            ->assertSee('class="navigation__branch-menu"', false)
+            ->assertSee('href="'.route('branches.index').'"', false)
+            ->assertDontSee('Division Management')
             ->assertDontSee('Pengaturan belum tersedia')
-            ->assertSee('<title>Dashboard Super Admin · Sukarobot</title>', false);
+            ->assertSee('<title>Dashboard Super Admin - Sukarobot Task Management</title>', false);
+    }
+
+    public function test_dashboard_title_matches_the_authenticated_users_role(): void
+    {
+        $branchAdmin = User::factory()->create(['role' => 'branch_admin']);
+        $this->actingAs($branchAdmin)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('id="branch-filter"', false)
+            ->assertSee('<title>Dashboard Cabang - Sukarobot Task Management</title>', false);
+
+        $staff = User::factory()->create(['role' => 'staff']);
+        $this->actingAs($staff)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('id="branch-filter"', false)
+            ->assertSee('<title>Dashboard Karyawan - Sukarobot Task Management</title>', false);
     }
 
     public function test_dashboard_greeting_matches_the_access_time(): void
@@ -99,8 +120,8 @@ class DashboardTest extends TestCase
     public function test_dashboard_only_offers_active_staff_with_branch_and_division_as_recipients(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
-        $branch = Branch::query()->create(['name' => 'Jakarta']);
-        $division = Division::query()->create(['name' => 'Operasional']);
+        $branch = $this->createTestBranch('Jakarta');
+        $division = $this->createTestDivision($branch, 'Operasional');
         $assignee = User::factory()->create([
             'role' => 'staff',
             'branch_id' => $branch->id,
@@ -148,8 +169,8 @@ class DashboardTest extends TestCase
     public function test_creating_a_task_persists_its_organization_and_activity_log(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
-        $branch = Branch::query()->create(['name' => 'Cabang Jakarta']);
-        $division = Division::query()->create(['name' => 'Maintenance']);
+        $branch = $this->createTestBranch('Cabang Jakarta');
+        $division = $this->createTestDivision($branch, 'Maintenance');
         $assignee = User::factory()->create(['branch_id' => $branch->id, 'division_id' => $division->id]);
 
         $this->actingAs($admin)->post(route('tasks.store'), [
@@ -177,8 +198,8 @@ class DashboardTest extends TestCase
     public function test_task_status_changes_are_saved_and_overdue_is_calculated_from_deadline(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
-        $branch = Branch::query()->create(['name' => 'Jakarta']);
-        $division = Division::query()->create(['name' => 'Operasional']);
+        $branch = $this->createTestBranch('Jakarta');
+        $division = $this->createTestDivision($branch, 'Operasional');
         $task = Task::query()->create([
             'title' => 'Task terlambat',
             'branch_id' => $branch->id,
@@ -213,8 +234,8 @@ class DashboardTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
         $staff = User::factory()->create(['role' => 'staff']);
-        $branch = Branch::query()->create(['name' => 'Tasikmalaya']);
-        $division = Division::query()->create(['name' => 'Operations']);
+        $branch = $this->createTestBranch('Tasikmalaya');
+        $division = $this->createTestDivision($branch, 'Operations');
 
         $this->actingAs($staff)->post(route('users.store'), [
             'name' => 'New Member',
@@ -222,9 +243,9 @@ class DashboardTest extends TestCase
             'email' => 'member@example.test',
             'role' => 'staff',
             'branch_id' => $branch->id,
-            'division' => $division->name,
-            'password' => 'secure-password-123',
-            'password_confirmation' => 'secure-password-123',
+            'division_id' => $division->id,
+            'password' => 'Secure12345!',
+            'password_confirmation' => 'Secure12345!',
         ])->assertForbidden();
 
         $this->actingAs($admin)->post(route('users.store'), [
@@ -233,23 +254,23 @@ class DashboardTest extends TestCase
             'email' => 'member@example.test',
             'role' => 'staff',
             'branch_id' => $branch->id,
-            'division' => $division->name,
-            'password' => 'secure-password-123',
-            'password_confirmation' => 'secure-password-123',
+            'division_id' => $division->id,
+            'password' => 'Secure12345!',
+            'password_confirmation' => 'Secure12345!',
         ])->assertRedirect(route('users.index'));
 
         $user = User::query()->where('email', 'member@example.test')->firstOrFail();
         $this->assertSame('staff', $user->role);
         $this->assertSame($branch->id, $user->branch_id);
-        $this->assertTrue(Hash::check('secure-password-123', $user->password));
+        $this->assertTrue(Hash::check('Secure12345!', $user->password));
     }
 
     public function test_staff_task_data_contains_only_tasks_assigned_to_them(): void
     {
         $staff = User::factory()->create(['role' => 'staff']);
         $otherStaff = User::factory()->create(['role' => 'staff']);
-        $branch = Branch::query()->create(['name' => 'Jakarta']);
-        $division = Division::query()->create(['name' => 'Maintenance']);
+        $branch = $this->createTestBranch('Jakarta');
+        $division = $this->createTestDivision($branch, 'Maintenance');
         $staff->update(['branch_id' => $branch->id, 'division_id' => $division->id]);
         $otherStaff->update(['branch_id' => $branch->id, 'division_id' => $division->id]);
         $visibleTask = Task::query()->create([

@@ -1,6 +1,6 @@
 @extends('layouts.dashboard')
 
-@section('title', 'Dashboard Super Admin')
+@section('title', auth()->user()->isSuperAdmin() ? 'Dashboard Super Admin' : (auth()->user()->isBranchAdmin() ? 'Dashboard Cabang' : 'Dashboard Karyawan'))
 
 @section('content')
     <div class="dashboard-content">
@@ -19,7 +19,7 @@
                 <div class="welcome-card__title-row">
                     <h1 id="welcome-title">
                         <span class="welcome-card__greeting-icon" aria-hidden="true">👋</span>
-                        {{ $dashboard['greeting'] }}, <strong>{{ auth()->user()->name }}</strong>!
+                        {{ $dashboard['greeting'] }}, {{ auth()->user()->name }}!
                     </h1>
                     <span class="welcome-card__divider" aria-hidden="true"></span>
                     <p class="welcome-card__meta">
@@ -52,15 +52,17 @@
                     </div>
                 </div>
             </div>
-            <div class="filter-panel__select">
-                <label class="field-label" for="branch-filter">Cabang Operasional</label>
-                <select id="branch-filter" name="branch" class="field-control">
-                    <option value="">Semua Cabang</option>
-                    @foreach ($branches as $branch)
-                        <option value="{{ $branch->id }}" @selected((string) ($filters['branch'] ?? '') === (string) $branch->id)>{{ $branch->name }}</option>
-                    @endforeach
-                </select>
-            </div>
+            @unless (auth()->user()->isBranchAdmin())
+                <div class="filter-panel__select">
+                    <label class="field-label" for="branch-filter">Cabang Operasional</label>
+                    <select id="branch-filter" name="branch" class="field-control">
+                        <option value="">Semua Cabang</option>
+                        @foreach ($branches as $branch)
+                            <option value="{{ $branch->id }}" @selected((string) ($filters['branch'] ?? '') === (string) $branch->id)>{{ $branch->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+            @endunless
             <div class="filter-panel__select filter-panel__division">
                 <label class="field-label" for="division-filter">Divisi Tim</label>
                 <select id="division-filter" name="division" class="field-control">
@@ -302,16 +304,18 @@
                         @if (auth()->user()->role === 'staff')
                             <p class="task-form-note">Task ini akan ditugaskan kepada akun Anda.</p>
                         @else
-                            <div class="form-field" data-assignee-picker>
+                            <div class="form-field assignee-picker" data-assignee-picker data-assignee-search-url="{{ route('tasks.assignees') }}">
                                 <label for="dashboard-assignee-search">Penerima task</label>
-                                <input id="dashboard-assignee-search" type="search" placeholder="Cari nama, cabang, atau divisi…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dashboard-assignee-results" aria-describedby="dashboard-assignee-help" data-assignee-search>
-                                <div class="assignee-picker__selected" data-assignee-selected aria-live="polite"></div>
-                                <div class="assignee-picker__results" id="dashboard-assignee-results" role="listbox" aria-label="Pilih penerima task" aria-multiselectable="true" hidden data-assignee-results></div>
-                                <select id="task-assignee" class="assignee-picker__native" name="assignee_ids[]" multiple size="5" required aria-describedby="dashboard-assignee-help" data-assignee-options>
-                                    @foreach ($assignees as $user)
-                                        <option value="{{ $user->id }}" data-branch-id="{{ $user->branch_id }}" data-name="{{ $user->name }}" data-branch="{{ $user->branch?->name ?? 'Tanpa cabang' }}" data-division="{{ $user->division?->name ?? 'Tanpa divisi' }}" @selected(in_array((string) $user->id, (array) old('assignee_ids', []), true))>{{ $user->name }} · {{ $user->branch?->name ?? 'Tanpa cabang' }} · {{ $user->division?->name ?? 'Tanpa divisi' }}</option>
-                                    @endforeach
-                                </select>
+                                <div class="assignee-picker__control">
+                                    <input id="dashboard-assignee-search" type="search" placeholder="Cari nama, username, cabang, atau divisi…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dashboard-assignee-results" aria-describedby="dashboard-assignee-help" data-assignee-search>
+                                    <div class="assignee-picker__selected" data-assignee-selected aria-live="polite"></div>
+                                    <div class="assignee-picker__results" id="dashboard-assignee-results" role="listbox" aria-label="Pilih penerima task" aria-multiselectable="true" hidden data-assignee-results></div>
+                                    <select id="task-assignee" class="assignee-picker__native" name="assignee_ids[]" multiple size="5" required aria-describedby="dashboard-assignee-help" data-assignee-options>
+                                        @foreach ($assignees as $user)
+                                            <option value="{{ $user->id }}" data-branch-id="{{ $user->branch_id }}" data-name="{{ $user->name }}" data-branch="{{ $user->branch?->name ?? 'Tanpa cabang' }}" data-division="{{ $user->division?->name ?? 'Tanpa divisi' }}" @selected(in_array((string) $user->id, (array) old('assignee_ids', []), true))>{{ $user->name }} · {{ $user->branch?->name ?? 'Tanpa cabang' }} · {{ $user->division?->name ?? 'Tanpa divisi' }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
                                 <small id="dashboard-assignee-help">Cabang dan divisi diambil dari profil penerima.</small>
                             </div>
                         @endif

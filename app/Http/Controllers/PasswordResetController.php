@@ -45,7 +45,10 @@ class PasswordResetController extends Controller
         $validated = $request->validate([
             'token' => ['required', 'string'],
             'email' => ['required', 'email', 'max:255'],
-            'password' => ['required', 'string', 'min:12', 'confirmed'],
+            'password' => ['required', 'string', 'min:8', 'max:12', 'confirmed'],
+        ], [
+            'password.min' => 'Kata sandi baru minimal 8 karakter.',
+            'password.max' => 'Kata sandi baru maksimal 12 karakter.',
         ]);
 
         $status = Password::reset(

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CalendarConnection;
 use App\Models\TaskStatus;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
@@ -10,10 +11,15 @@ class SettingsController extends Controller
 {
     public function index(Request $request): View
     {
-        abort_unless($request->user()->isSuperAdmin(), 403);
+        $user = $request->user();
+        $isSuperAdmin = $user->isSuperAdmin();
 
         return view('settings.index', [
-            'statuses' => TaskStatus::query()->orderBy('sort_order')->get(),
+            'connection' => CalendarConnection::query()->where('user_id', $user->id)->first(),
+            'isSuperAdmin' => $isSuperAdmin,
+            'statuses' => $isSuperAdmin
+                ? TaskStatus::query()->withCount('assignments')->orderBy('sort_order')->get()
+                : collect(),
         ]);
     }
 }

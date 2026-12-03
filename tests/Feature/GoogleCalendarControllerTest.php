@@ -1,0 +1,155 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\SyncGoogleCalendarAccount;
+use App\Models\CalendarConnection;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+
+class GoogleCalendarControllerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_oauth_callback_connects_the_authenticated_users_google_account(): void
+    {
+        $user = User::factory()->create(['role' => 'staff']);
+        config([
+            'services.google_calendar.client_id' => 'client-id',
+            'services.google_calendar.client_secret' => 'client-secret',
+            'services.google_calendar.redirect_uri' => route('schedule.google.callback'),
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::response([
+                'access_token' => 'test-access-token',
+                'refresh_token' => 'test-refresh-token',
+                'expires_in' => 3600,
+                'token_type' => 'Bearer',
+            ]),
+            'https://openidconnect.googleapis.com/v1/userinfo' => Http::response([
+                'sub' => 'google-account-42',
+                'email' => 'calendar@example.com',
+                'email_verified' => true,
+            ]),
+        ]);
+        Queue::fake([SyncGoogleCalendarAccount::class]);
+
+        $connectResponse = $this->actingAs($user)->get(route('schedule.google.connect', ['return_to' => 'settings']));
+        $connectResponse->assertRedirect();
+        $state = session()->get('google_calendar_oauth_state');
+        $this->assertIsString($state);
+
+        $this->withSession([
+            'google_calendar_oauth_state' => $state,
+            'google_calendar_oauth_user_id' => $user->id,
+            'google_calendar_oauth_return_route' => 'settings.index',
+        ])->get(route('schedule.google.callback', ['state' => $state, 'code' => 'authorization-code']))
+            ->assertRedirect(route('settings.index'));
+
+        $connection = CalendarConnection::query()->where('user_id', $user->id)->firstOrFail();
+        $this->assertSame('calendar@example.com', $connection->email);
+        $this->assertSame('test-access-token', $connection->access_token);
+        $this->assertSame('test-refresh-token', $connection->refresh_token);
+        $this->assertStringNotContainsString('test-access-token', json_encode($connection->toArray()));
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $user->id,
+            'action' => 'calendar.google_connected',
+        ]);
+        Queue::assertPushed(SyncGoogleCalendarAccount::class, fn (SyncGoogleCalendarAccount $job): bool => $job->userId === $user->id);
+    }
+
+    public function test_oauth_callback_rejects_a_state_mismatch_without_connecting_an_account(): void
+    {
+        $user = User::factory()->create(['role' => 'staff']);
+
+        $this->actingAs($user)->withSession([
+            'google_calendar_oauth_state' => 'expected-state',
+            'google_calendar_oauth_user_id' => $user->id,
+        ])->get(route('schedule.google.callback', [
+            'state' => 'attacker-state',
+            'code' => 'authorization-code',
+        ]))->assertForbidden();
+
+        $this->assertDatabaseMissing('calendar_connections', ['user_id' => $user->id]);
+    }
+
+    public function test_oauth_callback_returns_to_schedule_when_connection_starts_there(): void
+    {
+        $user = User::factory()->create(['role' => 'staff']);
+        config([
+            'services.google_calendar.client_id' => 'client-id',
+            'services.google_calendar.client_secret' => 'client-secret',
+            'services.google_calendar.redirect_uri' => route('schedule.google.callback'),
+        ]);
+
+        $this->actingAs($user)->get(route('schedule.google.connect'))
+            ->assertRedirect();
+        $state = session()->get('google_calendar_oauth_state');
+        $this->assertIsString($state);
+
+        $this->withSession([
+            'google_calendar_oauth_state' => $state,
+            'google_calendar_oauth_user_id' => $user->id,
+            'google_calendar_oauth_return_route' => 'schedule.index',
+        ])->get(route('schedule.google.callback', ['state' => $state, 'error' => 'access_denied']))
+            ->assertRedirect(route('schedule.index'));
+    }
+
+    public function test_disconnect_from_settings_revokes_only_the_current_users_connection(): void
+    {
+        $user = User::factory()->create(['role' => 'staff']);
+        $otherUser = User::factory()->create(['role' => 'staff']);
+        CalendarConnection::query()->create([
+            'user_id' => $user->id,
+            'google_id' => 'google-account-owned',
+            'email' => 'owned-calendar@example.com',
+            'access_token' => 'owned-access-token',
+            'refresh_token' => 'owned-refresh-token',
+        ]);
+        CalendarConnection::query()->create([
+            'user_id' => $otherUser->id,
+            'google_id' => 'google-account-other',
+            'email' => 'other-calendar@example.com',
+            'access_token' => 'other-access-token',
+            'refresh_token' => 'other-refresh-token',
+        ]);
+
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://oauth2.googleapis.com/revoke' => Http::response([], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->delete(route('schedule.google.disconnect'))
+            ->assertRedirect(route('settings.index'));
+
+        $this->assertDatabaseMissing('calendar_connections', ['user_id' => $user->id]);
+        $this->assertDatabaseHas('calendar_connections', ['user_id' => $otherUser->id]);
+        Http::assertSent(fn (HttpRequest $request): bool => $request->url() === 'https://oauth2.googleapis.com/revoke'
+            && $request['token'] === 'owned-refresh-token');
+    }
+
+    public function test_sync_from_settings_queues_the_account_sync_and_returns_to_settings(): void
+    {
+        $user = User::factory()->create(['role' => 'staff']);
+        CalendarConnection::query()->create([
+            'user_id' => $user->id,
+            'google_id' => 'google-account-owned',
+            'email' => 'owned-calendar@example.com',
+            'access_token' => 'owned-access-token',
+            'refresh_token' => 'owned-refresh-token',
+        ]);
+        Queue::fake([SyncGoogleCalendarAccount::class]);
+
+        $this->actingAs($user)
+            ->post(route('schedule.google.sync'), ['return_to' => 'settings'])
+            ->assertRedirect(route('settings.index'));
+
+        Queue::assertPushed(SyncGoogleCalendarAccount::class, fn (SyncGoogleCalendarAccount $job): bool => $job->userId === $user->id);
+    }
+}

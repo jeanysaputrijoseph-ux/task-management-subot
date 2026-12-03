@@ -65,7 +65,7 @@ class PasswordResetTest extends TestCase
     {
         $user = User::factory()->create(['password' => 'old-password-value']);
         $token = Password::createToken($user);
-        $newPassword = 'new-secure-password';
+        $newPassword = 'newpass12345';
 
         $this->post(route('password.update'), [
             'token' => $token,
@@ -90,5 +90,34 @@ class PasswordResetTest extends TestCase
             ->assertSessionHasErrors([
                 'email' => 'Tautan atau data pemulihan tidak valid atau sudah kedaluwarsa. Silakan minta tautan baru.',
             ]);
+    }
+
+    public function test_password_reset_rejects_passwords_outside_eight_to_twelve_characters(): void
+    {
+        $user = User::factory()->create();
+        $token = Password::createToken($user);
+        $originalPasswordHash = $user->password;
+
+        $this->from(route('password.reset', ['token' => $token]))
+            ->post(route('password.update'), [
+                'token' => $token,
+                'email' => $user->email,
+                'password' => 'short77',
+                'password_confirmation' => 'short77',
+            ])->assertSessionHasErrors([
+                'password' => 'Kata sandi baru minimal 8 karakter.',
+            ]);
+
+        $this->from(route('password.reset', ['token' => $token]))
+            ->post(route('password.update'), [
+                'token' => $token,
+                'email' => $user->email,
+                'password' => 'longpassword1',
+                'password_confirmation' => 'longpassword1',
+            ])->assertSessionHasErrors([
+                'password' => 'Kata sandi baru maksimal 12 karakter.',
+            ]);
+
+        $this->assertSame($originalPasswordHash, $user->fresh()->password);
     }
 }

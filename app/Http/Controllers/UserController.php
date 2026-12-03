@@ -44,13 +44,19 @@ class UserController extends Controller
     {
         Gate::authorize('create', User::class);
         $data = $this->validatedUserData($request, $request->user());
-        $divisionName = $data['division'] ?? null;
-        unset($data['division']);
 
-        DB::transaction(function () use ($data, $divisionName, $request): void {
-            $data['division_id'] = Division::query()->firstOrCreate(['name' => $divisionName])->id;
+        DB::transaction(function () use ($data, $request): void {
             $user = User::query()->create($data);
-            $this->recordActivity($request->user(), 'user.created', 'menambahkan pengguna '.$user->name);
+            $this->recordActivity(
+                $request->user(),
+                'user.created',
+                'menambahkan pengguna '.$user->name,
+                $user->branch_id,
+                'user',
+                $user->id,
+                null,
+                ['name' => $user->name, 'role' => $user->role, 'branch_id' => $user->branch_id, 'division_id' => $user->division_id],
+            );
         });
 
         return redirect()->route('users.index')->with('status', 'Pengguna berhasil ditambahkan.');
@@ -61,17 +67,34 @@ class UserController extends Controller
         $user = $this->visibleUser($request->user(), $user->id);
         Gate::authorize('update', $user);
         $data = $this->validatedUserData($request, $request->user(), $user);
-        $divisionName = $data['division'] ?? null;
-        unset($data['division']);
 
-        DB::transaction(function () use ($data, $divisionName, $request, $user): void {
+        DB::transaction(function () use ($data, $request, $user): void {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
             Gate::authorize('update', $lockedUser);
-            if ($divisionName !== null) {
-                $data['division_id'] = Division::query()->firstOrCreate(['name' => $divisionName])->id;
-            }
+            $oldValues = [
+                'name' => $lockedUser->name,
+                'role' => $lockedUser->role,
+                'branch_id' => $lockedUser->branch_id,
+                'division_id' => $lockedUser->division_id,
+                'email' => $lockedUser->email,
+            ];
             $lockedUser->update($data);
-            $this->recordActivity($request->user(), 'user.updated', 'memperbarui pengguna '.$lockedUser->name);
+            $this->recordActivity(
+                $request->user(),
+                'user.updated',
+                'memperbarui pengguna '.$lockedUser->name,
+                $lockedUser->branch_id,
+                'user',
+                $lockedUser->id,
+                $oldValues,
+                [
+                    'name' => $lockedUser->name,
+                    'role' => $lockedUser->role,
+                    'branch_id' => $lockedUser->branch_id,
+                    'division_id' => $lockedUser->division_id,
+                    'email' => $lockedUser->email,
+                ],
+            );
         });
 
         return redirect()->route('users.index', $request->query())->with('status', 'Data pengguna berhasil diperbarui.');
@@ -93,7 +116,16 @@ class UserController extends Controller
             $lockedUser->is_active = ! $lockedUser->is_active;
             $lockedUser->save();
             $status = $lockedUser->is_active ? 'diaktifkan' : 'dinonaktifkan';
-            $this->recordActivity($request->user(), 'user.status_updated', 'mengubah status pengguna '.$lockedUser->name.' menjadi '.$status);
+            $this->recordActivity(
+                $request->user(),
+                'user.status_updated',
+                'mengubah status pengguna '.$lockedUser->name.' menjadi '.$status,
+                $lockedUser->branch_id,
+                'user',
+                $lockedUser->id,
+                ['is_active' => ! $lockedUser->is_active],
+                ['is_active' => $lockedUser->is_active],
+            );
         });
 
         return redirect()->route('users.index', $request->query())->with('status', 'Status pengguna berhasil diperbarui.');
@@ -113,7 +145,16 @@ class UserController extends Controller
             }
 
             $lockedUser->delete();
-            $this->recordActivity($request->user(), 'user.deleted', 'menghapus pengguna '.$lockedUser->name);
+            $this->recordActivity(
+                $request->user(),
+                'user.deleted',
+                'menghapus pengguna '.$lockedUser->name,
+                $lockedUser->branch_id,
+                'user',
+                $lockedUser->id,
+                ['name' => $lockedUser->name, 'role' => $lockedUser->role, 'branch_id' => $lockedUser->branch_id],
+                null,
+            );
         });
 
         return redirect()->route('users.index', $request->query())->with('status', 'Pengguna berhasil dihapus.');
@@ -137,7 +178,7 @@ class UserController extends Controller
             'division' => '',
             'status' => '',
             'per_page' => 10,
-        ], $filters);
+        ], array_filter($filters, fn (mixed $value): bool => $value !== null));
 
         $visibleUsers = $this->visibleUsers($actor);
         $metrics = [
@@ -173,8 +214,27 @@ class UserController extends Controller
             $usersQuery->where('is_active', $filters['status'] === 'active');
         }
 
-        $branches = Branch::query()->orderBy('name')->get(['id', 'name']);
-        $divisions = Division::query()->orderBy('name')->get(['id', 'name']);
+        $branches = Branch::query()->orderBy('name')->orderBy('id')->get(['id', 'name', 'code', 'is_active']);
+        $divisionsQuery = Division::query()
+            ->with('branch:id,name')
+            ->when($actor->isBranchAdmin(), fn (Builder $query): Builder => $query->where('branch_id', $actor->branch_id));
+        $divisions = (clone $divisionsQuery)->orderBy('name')->orderBy('id')->get();
+        $divisionOptionsQuery = Division::query()
+            ->with('branch:id,name')
+            ->where(function (Builder $query) use ($editingUser): void {
+                $query->where('is_active', true);
+                if ($editingUser?->division_id !== null) {
+                    $query->orWhereKey($editingUser->division_id);
+                }
+            })
+            ->whereHas('branch', function (Builder $query) use ($editingUser): void {
+                $query->where('is_active', true);
+                if ($editingUser?->branch_id !== null) {
+                    $query->orWhereKey($editingUser->branch_id);
+                }
+            })
+            ->when($actor->isBranchAdmin(), fn (Builder $query): Builder => $query->where('branch_id', $actor->branch_id));
+        $divisionOptions = $divisionOptionsQuery->orderBy('name')->orderBy('id')->get();
         $roleOptions = $actor->isSuperAdmin()
             ? ['super_admin' => 'Super Admin', 'branch_admin' => 'Admin Cabang', 'staff' => 'Karyawan']
             : ['staff' => 'Karyawan'];
@@ -185,6 +245,7 @@ class UserController extends Controller
             'filters' => $filters,
             'branches' => $branches,
             'divisions' => $divisions,
+            'divisionOptions' => $divisionOptions,
             'roleOptions' => $roleOptions,
             'editingUser' => $editingUser,
             'queryParameters' => array_filter($filters, fn (mixed $value): bool => $value !== '' && $value !== null),
@@ -203,13 +264,45 @@ class UserController extends Controller
             : ($isExistingSuperAdmin ? ['super_admin'] : ['branch_admin', 'staff']);
 
         $branchRules = $isBranchAdmin
-            ? ['required', 'integer', Rule::in([$actor->branch_id])]
+            ? [
+                'required',
+                'integer',
+                Rule::in([$actor->branch_id]),
+                Rule::exists('branches', 'id')->where(
+                    fn ($query) => $query->where(fn ($query) => $query
+                        ->where('is_active', true)
+                        ->orWhere('id', $user?->branch_id ?? 0)),
+                ),
+            ]
             : ($isExistingSuperAdmin
                 ? ['prohibited']
-                : ['required', 'integer', Rule::exists('branches', 'id')]);
-        $divisionRules = $isExistingSuperAdmin
-            ? ['prohibited']
-            : ['required', 'string', 'max:255'];
+                : [
+                    'required',
+                    'integer',
+                    Rule::exists('branches', 'id')->where(
+                        fn ($query) => $query->where(fn ($query) => $query
+                            ->where('is_active', true)
+                            ->orWhere('id', $user?->branch_id ?? 0)),
+                    ),
+                ]);
+        $divisionRules = ['prohibited'];
+
+        if (! $isExistingSuperAdmin) {
+            $divisionRule = Rule::exists('divisions', 'id')->where(
+                fn ($query) => $query->where(fn ($query) => $query
+                    ->where(fn ($query) => $query
+                        ->where('branch_id', $request->input('branch_id'))
+                        ->where('is_active', true))
+                    ->orWhere(fn ($query) => $query
+                        ->where('id', $user?->division_id ?? 0)
+                        ->where('branch_id', $user?->branch_id ?? 0))),
+            );
+            $divisionRules = [
+                $request->input('role') === 'branch_admin' ? 'nullable' : 'required',
+                'integer',
+                $divisionRule,
+            ];
+        }
         $usernameRule = Rule::unique('users', 'username');
         $emailRule = Rule::unique('users', 'email');
 
@@ -224,16 +317,15 @@ class UserController extends Controller
             'email' => ['required', 'email', 'max:255', $emailRule],
             'role' => ['required', Rule::in($roleOptions)],
             'branch_id' => $branchRules,
-            'division' => $divisionRules,
-            'password' => [$user === null ? 'required' : 'nullable', 'string', 'min:12', 'confirmed'],
+            'division_id' => $divisionRules,
+            'password' => [$user === null ? 'required' : 'nullable', 'string', 'min:8', 'max:12', 'confirmed'],
+        ], [
+            'password.min' => 'Kata sandi minimal 8 karakter.',
+            'password.max' => 'Kata sandi maksimal 12 karakter.',
         ]);
 
         if ($user !== null && blank($data['password'])) {
             unset($data['password']);
-        }
-
-        if (isset($data['division'])) {
-            $data['division'] = trim($data['division']);
         }
 
         return $data;
@@ -274,12 +366,27 @@ class UserController extends Controller
         }
     }
 
-    private function recordActivity(User $actor, string $action, string $description): void
-    {
+    private function recordActivity(
+        User $actor,
+        string $action,
+        string $description,
+        ?int $branchId,
+        ?string $objectType = null,
+        ?int $objectId = null,
+        ?array $oldValues = null,
+        ?array $newValues = null,
+    ): void {
         ActivityLog::query()->create([
             'user_id' => $actor->id,
+            'branch_id' => $branchId,
+            'actor_role' => $actor->role,
+            'object_type' => $objectType,
+            'object_id' => $objectId,
             'action' => $action,
             'description' => $description,
+            'old_values' => $oldValues,
+            'new_values' => $newValues,
+            'result' => 'success',
         ]);
     }
 }

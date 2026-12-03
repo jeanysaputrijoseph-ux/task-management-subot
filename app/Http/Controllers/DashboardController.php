@@ -37,7 +37,7 @@ class DashboardController extends Controller
             'in_progress' => (clone $tasks)->where('status', 'in_progress')
                 ->where(fn (Builder $query) => $query->whereNull('due_at')->orWhere('due_at', '>=', $now))
                 ->count(),
-            'overdue' => (clone $tasks)->where('status', 'in_progress')->whereNotNull('due_at')
+            'overdue' => (clone $tasks)->where('status', '!=', 'completed')->whereNotNull('due_at')
                 ->where('due_at', '<', $now)->count(),
         ];
 
@@ -55,15 +55,15 @@ class DashboardController extends Controller
             $branch->setAttribute('completed_tasks', (clone $branchTasks)->where('status', 'completed')->count());
             $branch->setAttribute('in_progress_tasks', (clone $branchTasks)->where('status', 'in_progress')
                 ->where(fn (Builder $query) => $query->whereNull('due_at')->orWhere('due_at', '>=', $now))->count());
-            $branch->setAttribute('overdue_tasks', (clone $branchTasks)->where('status', 'in_progress')
+            $branch->setAttribute('overdue_tasks', (clone $branchTasks)->where('status', '!=', 'completed')
                 ->whereNotNull('due_at')->where('due_at', '<', $now)->count());
         });
 
         $overdueTasks = (clone $tasks)->with(['branch', 'division', 'assignee', 'assignees.user'])
-            ->where('status', 'in_progress')->whereNotNull('due_at')->where('due_at', '<', $now)
+            ->where('status', '!=', 'completed')->whereNotNull('due_at')->where('due_at', '<', $now)
             ->orderBy('due_at')->limit(5)->get();
         $upcomingTasks = (clone $tasks)->with(['branch', 'division', 'assignee', 'assignees.user'])
-            ->where('status', 'in_progress')->whereNotNull('due_at')
+            ->where('status', '!=', 'completed')->whereNotNull('due_at')
             ->whereBetween('due_at', [$now, $now->copy()->addHours(48)])
             ->orderBy('due_at')->limit(5)->get();
         $recentTasks = (clone $tasks)->with(['branch', 'division', 'assignee', 'assignees.user'])
@@ -90,9 +90,11 @@ class DashboardController extends Controller
             ->where('is_active', true)
             ->whereNotNull('branch_id')
             ->whereNotNull('division_id')
-            ->where(function (Builder $query) use ($user): void {
-                $query->where('role', 'staff')->orWhereKey($user->id);
-            })
+            ->whereHas('branch', fn (Builder $query): Builder => $query->where('is_active', true))
+            ->whereHas('division', fn (Builder $query): Builder => $query
+                ->where('is_active', true)
+                ->whereColumn('divisions.branch_id', 'users.branch_id'))
+            ->where('role', 'staff')
             ->with(['branch:id,name', 'division:id,name'])
             ->select(['id', 'name', 'email', 'branch_id', 'division_id'])->orderBy('name')->get();
         $activities = ActivityLog::query()->with(['user', 'task'])
@@ -114,7 +116,7 @@ class DashboardController extends Controller
             'recentTasks' => $recentTasks,
             'assignees' => $assignees,
             'statuses' => $statuses,
-            'defaultTaskStatus' => $statuses->firstWhere('slug', 'todo')?->slug ?? 'todo',
+            'defaultTaskStatus' => $statuses->firstWhere('slug', 'todo')?->slug ?? $statuses->first()?->slug ?? 'todo',
             'activities' => $activities,
             'metrics' => $metrics,
             'filters' => $filters,
@@ -163,14 +165,6 @@ class DashboardController extends Controller
 
     private function applyAccessScope(Builder $query, User $user): Builder
     {
-        if ($user->role === 'branch_admin') {
-            return $query->whereHas('assignees', fn (Builder $assignees) => $assignees->where('branch_id', $user->branch_id ?? 0));
-        }
-
-        if (! $user->isSuperAdmin()) {
-            return $query->whereHas('assignees', fn (Builder $assignees) => $assignees->where('user_id', $user->id));
-        }
-
-        return $query;
+        return $query->visibleTo($user);
     }
 }

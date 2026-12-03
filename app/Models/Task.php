@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -70,5 +71,37 @@ class Task extends Model
     public function attachments(): HasMany
     {
         return $this->hasMany(TaskAttachment::class);
+    }
+
+    public function scopeVisibleTo(Builder $query, User $user): Builder
+    {
+        if ($user->isSuperAdmin()) {
+            return $query;
+        }
+
+        if ($user->isBranchAdmin()) {
+            return $query->whereHas('assignees', fn (Builder $assignments) => $assignments->where('branch_id', $user->branch_id ?? 0));
+        }
+
+        return $query->whereHas('assignees', fn (Builder $assignments) => $assignments->where('user_id', $user->id));
+    }
+
+    public function refreshAggregateStatus(): void
+    {
+        $progress = $this->assignees()
+            ->where('lifecycle_status', 'active')
+            ->with('status')
+            ->get()
+            ->pluck('status.progress');
+
+        if ($progress->isEmpty()) {
+            return;
+        }
+
+        $aggregate = $progress->every(fn (?string $value): bool => $value === 'completed')
+            ? 'completed'
+            : ($progress->contains('in_progress') || $progress->contains('completed') ? 'in_progress' : 'todo');
+
+        $this->update(['status' => $aggregate]);
     }
 }

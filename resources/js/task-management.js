@@ -4,16 +4,17 @@ const root = document.querySelector('[data-task-management]');
 
 if (root) {
     let taskStatusCatalog = [
-        { value: 'todo', label: 'Belum Dikerjakan' },
-        { value: 'in_progress', label: 'Sedang Dikerjakan' },
-        { value: 'completed', label: 'Selesai' },
+        { value: 'todo', label: 'Belum Dikerjakan', color: '#64748b' },
+        { value: 'in_progress', label: 'Sedang Dikerjakan', color: '#2563eb' },
+        { value: 'completed', label: 'Selesai', color: '#16a34a' },
     ];
     const taskPriorityCatalog = [
         { value: 'low', label: 'Rendah' },
         { value: 'medium', label: 'Sedang' },
         { value: 'high', label: 'Tinggi' },
     ];
-    const requestedStatus = new URLSearchParams(window.location.search).get('status');
+    const requestedParameters = new URLSearchParams(window.location.search);
+    const requestedStatus = requestedParameters.get('status');
     const availableStatusTabs = new Set([...root.querySelectorAll('[data-status-tab]')].map((tab) => tab.dataset.statusTab));
     const initialStatus = availableStatusTabs.has(requestedStatus)
         ? requestedStatus
@@ -37,6 +38,10 @@ if (root) {
         formMode: 'create',
         editingTaskId: null,
         selectedTaskId: null,
+        deepLink: {
+            taskId: requestedParameters.get('task'),
+            commentId: requestedParameters.get('comment'),
+        },
         editingCommentId: null,
         editingAssignmentId: null,
         pendingDelete: null,
@@ -80,8 +85,14 @@ if (root) {
         })[character]);
     }
 
+    function safeStatusColor(color) {
+        return typeof color === 'string' && /^#[\da-f]{6}$/i.test(color)
+            ? color
+            : null;
+    }
+
     function displayStatus(task) {
-        if (task.status !== 'in_progress' || !task.dueAt) {
+        if (task.status === 'completed' || !task.dueAt) {
             return task.status;
         }
 
@@ -167,14 +178,17 @@ if (root) {
         const selectedDivision = state.filters.division;
         const selectedAssignee = state.filters.assignee;
         const selectedInitialStatus = elements.form.elements.status?.value || 'todo';
-        const selectedAssigneeIds = [...(elements.form.querySelector('[name="assignee_ids[]"]')?.selectedOptions ?? [])]
-            .map((option) => option.value);
         taskStatusCatalog = (state.catalogs.statuses ?? []).map((status) => ({
             value: status.slug,
             label: status.name,
             progress: status.progress,
+            color: status.color,
         }));
-        populateSelect(document.querySelector('#task-filter-branch'), catalogOptions(state.catalogs.branches, 'id', 'name'), 'Semua Cabang');
+        const branchFilter = document.querySelector('#task-filter-branch');
+        if (branchFilter) {
+            populateSelect(branchFilter, catalogOptions(state.catalogs.branches, 'id', 'name'), 'Semua Cabang');
+            branchFilter.value = selectedBranch === 'all' ? '' : selectedBranch;
+        }
         populateSelect(document.querySelector('#task-filter-division'), catalogOptions(state.catalogs.divisions, 'id', 'name'), 'Semua Divisi');
         populateSelect(document.querySelector('#task-filter-assignee'), catalogOptions(state.catalogs.assignees, 'id', 'name'), 'Semua PIC');
         const initialStatusSelect = elements.form.elements.status;
@@ -184,18 +198,8 @@ if (root) {
             `).join('');
             initialStatusSelect.value = state.catalogs.statuses.some((status) => status.slug === selectedInitialStatus)
                 ? selectedInitialStatus
-                : 'todo';
+                : state.catalogs.statuses[0]?.slug ?? '';
         }
-        const assigneeSelect = elements.form.querySelector('[name="assignee_ids[]"]');
-        if (assigneeSelect) {
-            assigneeSelect.innerHTML = state.catalogs.assignees.map((assignee) => {
-                const branch = assignee.branch?.name ?? 'Tanpa cabang';
-                const division = assignee.division?.name ?? 'Tanpa divisi';
-                return `<option value="${escapeHtml(assignee.id)}" data-branch-id="${escapeHtml(assignee.branch_id)}" data-name="${escapeHtml(assignee.name)}" data-branch="${escapeHtml(branch)}" data-division="${escapeHtml(division)}" ${selectedAssigneeIds.includes(String(assignee.id)) ? 'selected' : ''}>${escapeHtml(assignee.name)} · ${escapeHtml(branch)} · ${escapeHtml(division)}</option>`;
-            }).join('');
-            refreshAssigneePicker(elements.form);
-        }
-        document.querySelector('#task-filter-branch').value = selectedBranch === 'all' ? '' : selectedBranch;
         document.querySelector('#task-filter-division').value = selectedDivision === 'all' ? '' : selectedDivision;
         document.querySelector('#task-filter-assignee').value = selectedAssignee === 'all' ? '' : selectedAssignee;
     }
@@ -204,6 +208,7 @@ if (root) {
         const parameters = new URLSearchParams();
         const values = {
             q: state.filters.search.trim(),
+            task: state.deepLink?.taskId ?? '',
             status: state.filters.status,
             branch: state.filters.branch,
             division: state.filters.division,
@@ -275,6 +280,21 @@ if (root) {
             state.catalogs = payload.catalogs;
             initializeControls();
             render();
+            if (state.deepLink?.taskId) {
+                const { taskId, commentId } = state.deepLink;
+                state.deepLink = null;
+                const task = taskById(taskId);
+                const url = new URL(window.location.href);
+                url.searchParams.delete('task');
+                url.searchParams.delete('comment');
+                window.history.replaceState({}, '', url);
+
+                if (task) {
+                    openTaskDetails(task, commentId);
+                } else {
+                    notify('Tugas tidak tersedia atau Anda tidak memiliki akses.', 'error');
+                }
+            }
         } catch (error) {
             if (requestSequence !== state.requestSequence) {
                 return;
@@ -294,8 +314,11 @@ if (root) {
     function renderStatusBadge(task) {
         const status = displayStatus(task);
         const label = status === 'overdue' ? statusLabel(status) : task.statusName || statusLabel(status);
+        const color = status === 'overdue' ? null : safeStatusColor(task.statusColor);
+        const coloredClass = color ? ' task-status-badge--colored' : '';
+        const colorStyle = color ? ` style="--status-color: ${color}"` : '';
 
-        return `<span class="task-status-badge task-status-badge--${escapeHtml(status)}"><span aria-hidden="true"></span>${escapeHtml(label)}</span>`;
+        return `<span class="task-status-badge task-status-badge--${escapeHtml(status)}${coloredClass}"${colorStyle}><span aria-hidden="true"></span>${escapeHtml(label)}</span>`;
     }
 
     function renderActionMenu(task) {
@@ -312,8 +335,45 @@ if (root) {
         `;
     }
 
+    function renderTaskRowActions(task) {
+        return `
+            <div class="task-row-actions">
+                <button class="button button--slate" type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">Lihat detail</button>
+                ${canManageTask(task) ? `<button class="button button--primary-blue" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}">Edit task</button><button class="button button--danger" type="button" data-task-action="delete" data-task-id="${escapeHtml(task.id)}">Hapus task</button>` : ''}
+            </div>
+        `;
+    }
+
     function renderStatusControl(task) {
-        return renderStatusBadge(task);
+        const activeAssignments = task.assignees.filter((assignment) => assignment.lifecycleStatus === 'active');
+        if (activeAssignments.length === 0) {
+            return renderStatusBadge(task);
+        }
+
+        const assignmentControls = activeAssignments.map((assignment) => {
+            const color = safeStatusColor(assignment.statusColor);
+            const coloredClass = color ? ' task-inline-status--colored' : '';
+            const colorStyle = color ? ` style="--status-color: ${color}"` : '';
+            const assigneeLabel = activeAssignments.length > 1
+                ? `<span class="task-inline-status__assignee">${escapeHtml(assignment.name)}</span>`
+                : '';
+
+            return `
+                <label class="task-inline-status-field">
+                    ${assigneeLabel}
+                    <select class="task-inline-status${coloredClass}"${colorStyle} aria-label="Status ${escapeHtml(task.code)} - ${escapeHtml(assignment.name)}" data-task-status="${escapeHtml(task.id)}" data-assignment-id="${escapeHtml(assignment.id)}">
+                        ${statusOptions(assignment.status)}
+                    </select>
+                </label>
+            `;
+        }).join('');
+
+        return `
+            <div class="task-inline-status-list">
+                ${assignmentControls}
+                ${isTaskOverdue(task) ? renderStatusBadge(task) : ''}
+            </div>
+        `;
     }
 
     function renderTaskRow(task) {
@@ -329,7 +389,7 @@ if (root) {
                 <td><span class="${isTaskOverdue(task) ? 'task-deadline task-deadline--late' : 'task-deadline'}">${escapeHtml(formatDate(task.dueAt, true))}</span></td>
                 <td><span class="task-priority task-priority--${escapeHtml(task.priority)}">${escapeHtml(priorityLabel(task.priority))}</span></td>
                 <td>${renderStatusControl(task)}</td>
-                <td>${renderActionMenu(task)}</td>
+                <td>${renderTaskRowActions(task)}</td>
             </tr>
         `;
     }
@@ -523,16 +583,10 @@ if (root) {
             elements.form.elements.due_at.min = '';
         } else {
             elements.form.elements.priority.value = 'low';
-            elements.form.elements.status.value = 'todo';
+            elements.form.elements.status.value = taskStatusCatalog[0]?.value ?? '';
             elements.form.elements.status.closest('.form-field').hidden = false;
             const now = new Date(Date.now() + 60_000);
             elements.form.elements.due_at.min = dateTimeInputValue(now.toISOString());
-            const assigneeSelect = elements.form.querySelector('[name="assignee_ids[]"]');
-            if (assigneeSelect && currentUser.role === 'branch_admin') {
-                [...assigneeSelect.options].forEach((option) => {
-                    option.hidden = option.dataset.branchId !== currentUser.branchId;
-                });
-            }
         }
         elements.form.elements.priority.dispatchEvent(new Event('change', { bubbles: true }));
         syncRichTextEditor(elements.form);
@@ -596,7 +650,7 @@ if (root) {
         const canEdit = String(comment.authorId) === String(currentUser.id) || isSuperAdmin || currentUser.role === 'branch_admin';
 
         return `
-            <article class="task-comment">
+            <article class="task-comment" data-task-comment-id="${escapeHtml(comment.id)}" tabindex="-1">
                 <div class="task-comment__avatar">${escapeHtml(initials(comment.authorName))}</div>
                 <div class="task-comment__body">
                     <div class="task-comment__meta"><strong>${escapeHtml(comment.authorName)}</strong><span>${escapeHtml(comment.role)}</span><time datetime="${escapeHtml(comment.createdAt)}">${escapeHtml(formatDate(comment.createdAt, true))}</time></div>
@@ -610,18 +664,30 @@ if (root) {
     function renderTaskDetails(task) {
         document.querySelector('#task-detail-code').textContent = task.code;
         document.querySelector('#task-detail-title').textContent = task.title;
+        document.querySelector('#task-detail-actions').innerHTML = canManageTask(task) ? `
+            <button class="button button--primary-blue task-detail-header-action" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}" aria-label="Edit task" title="Edit task">
+                <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+            </button>
+            <button class="button button--danger task-detail-header-action" type="button" data-task-action="delete" data-task-id="${escapeHtml(task.id)}" aria-label="Hapus task" title="Hapus task">
+                <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+            </button>
+        ` : '';
         const assignments = task.assignees.map((assignment) => {
             const comments = assignment.comments.map(renderComment).join('');
             const editingComment = assignment.comments.find((comment) => String(comment.id) === String(state.editingCommentId));
-            const statusControl = `<label class="task-detail-status">Progres<select data-task-status="${escapeHtml(task.id)}" data-assignment-id="${escapeHtml(assignment.id)}">${statusOptions(assignment.status)}</select></label>`;
-            const commentForm = `
+            const statusControlColor = safeStatusColor(assignment.statusColor);
+            const statusControlStyle = statusControlColor ? ` style="--status-color: ${statusControlColor}"` : '';
+            const statusControlClass = statusControlColor ? ' task-detail-status__select--colored' : '';
+            const isAssignmentActive = assignment.lifecycleStatus === 'active';
+            const statusControl = `<label class="task-detail-status">Progres<select class="${statusControlClass.trim()}"${statusControlStyle} data-task-status="${escapeHtml(task.id)}" data-assignment-id="${escapeHtml(assignment.id)}"${isAssignmentActive ? '' : ' disabled'}>${statusOptions(assignment.status)}</select></label>`;
+            const commentForm = isAssignmentActive ? `
                 <form class="task-comment-form" data-comment-form data-assignment-id="${escapeHtml(assignment.id)}">
                     <label for="task-comment-input-${escapeHtml(assignment.id)}">${editingComment ? 'Edit komentar' : 'Tulis komentar'}</label>
                     <textarea id="task-comment-input-${escapeHtml(assignment.id)}" name="comment" rows="3" maxlength="1000" required placeholder="Bagikan pembaruan atau catatan…">${escapeHtml(editingComment?.text ?? '')}</textarea>
                     <p class="task-comment-error" data-comment-error role="alert" hidden></p>
                     <div><button class="button button--orange" type="submit">${editingComment ? 'Simpan Komentar' : 'Kirim Komentar'}</button>${editingComment ? '<button class="button button--subtle" type="button" data-comment-action="cancel-edit">Batal</button>' : ''}</div>
                 </form>
-            `;
+            ` : '<p class="task-comments__empty">Assignment ini sudah dihentikan. Riwayat komentar tetap dapat dilihat.</p>';
 
             return `
                 <section class="task-assignment" aria-label="Progres ${escapeHtml(assignment.name)}">
@@ -629,6 +695,7 @@ if (root) {
                         <div><strong>${escapeHtml(assignment.name)}</strong><small>${escapeHtml(assignment.branch)} · ${escapeHtml(assignment.division)}</small></div>
                         ${statusControl}
                     </div>
+                    ${isAssignmentActive ? '' : `<p class="task-assignment__lifecycle">${assignment.lifecycleStatus === 'reassigned' ? 'Assignment dialihkan.' : 'Assignment dibatalkan.'}</p>`}
                     <div class="task-comments__list">${comments || '<p class="task-comments__empty">Belum ada komentar pada penugasan ini.</p>'}</div>
                     ${commentForm}
                 </section>
@@ -636,34 +703,62 @@ if (root) {
         }).join('');
 
         document.querySelector('#task-detail-content').innerHTML = `
-            <section class="task-detail-summary">
-                <div class="task-detail-description">${task.description || 'Belum ada deskripsi.'}</div>
-                <dl class="task-detail-grid">
-                    <div><dt>Ditugaskan ke</dt><dd>${escapeHtml(task.assigneeName)}</dd></div>
-                    <div><dt>Dibuat oleh</dt><dd>${escapeHtml(task.creator)}</dd></div>
-                    <div><dt>Cabang</dt><dd>${escapeHtml(task.branchName)}</dd></div>
-                    <div><dt>Divisi</dt><dd>${escapeHtml(task.division)}</dd></div>
-                    <div><dt>Tenggat</dt><dd>${escapeHtml(formatDate(task.dueAt, true))}</dd></div>
-                    <div><dt>Prioritas</dt><dd>${escapeHtml(priorityLabel(task.priority))}</dd></div>
-                    <div><dt>Dibuat</dt><dd>${escapeHtml(formatDate(task.createdAt, true))}</dd></div>
-                    <div><dt>Status keseluruhan</dt><dd>${renderStatusBadge(task)}</dd></div>
-                </dl>
-                <div class="task-attachment-list">${task.attachments.map((attachment) => `<a href="${escapeHtml(attachment.url)}"><span class="material-symbols-outlined" aria-hidden="true">attach_file</span>${escapeHtml(attachment.name)}</a>`).join('')}</div>
-                ${canManageTask(task) ? `<div class="task-detail-actions"><button class="button button--subtle" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}">Edit task</button><button class="button button--danger" type="button" data-task-action="delete" data-task-id="${escapeHtml(task.id)}">Hapus task</button></div>` : ''}
-            </section>
-            <section class="task-comments" aria-labelledby="task-comments-title">
-                <div class="task-comments__heading"><h3 id="task-comments-title">Progres &amp; komentar per penerima</h3><span>${task.comments.length}</span></div>
-                <div class="task-assignment-list">${assignments || '<p class="task-comments__empty">Belum ada penerima.</p>'}</div>
-            </section>
+            <dl class="task-detail-overview" aria-label="Ringkasan tugas">
+                <div><dt>Status</dt><dd>${renderStatusBadge(task)}</dd></div>
+                <div><dt>Prioritas</dt><dd><span class="task-priority task-priority--${escapeHtml(task.priority)}">${escapeHtml(priorityLabel(task.priority))}</span></dd></div>
+            </dl>
+            <div class="task-detail-layout">
+                <div class="task-detail-main">
+                    <section class="task-detail-summary" aria-label="Konten tugas">
+                        <div class="task-detail-description${task.description?.trim() ? '' : ' is-empty'}">${task.description?.trim() ? task.description : 'Belum ada deskripsi.'}</div>
+                        ${task.attachments.length ? `<div class="task-attachment-list" aria-label="Lampiran">${task.attachments.map((attachment) => `
+                            <a href="${escapeHtml(attachment.url)}" class="task-attachment">
+                                <span class="material-symbols-outlined task-attachment__icon" aria-hidden="true">description</span>
+                                <span class="task-attachment__name">${escapeHtml(attachment.name)}</span>
+                                <span class="material-symbols-outlined task-attachment__download" aria-hidden="true">download</span>
+                            </a>
+                        `).join('')}</div>` : ''}
+                    </section>
+                    <section class="task-comments" aria-labelledby="task-comments-title">
+                        <div class="task-comments__heading"><h3 id="task-comments-title">Progres &amp; komentar per penerima</h3><span>${task.comments.length}</span></div>
+                        <div class="task-assignment-list">${assignments || '<p class="task-comments__empty">Belum ada penerima.</p>'}</div>
+                    </section>
+                </div>
+                <aside class="task-detail-metadata" aria-label="Informasi administratif">
+                    <h3>Informasi tugas</h3>
+                    <dl class="task-detail-grid">
+                        <div><dt>Ditugaskan ke</dt><dd>${escapeHtml(task.assigneeName)}</dd></div>
+                        <div><dt>Tenggat</dt><dd>${escapeHtml(formatDate(task.dueAt, true))}</dd></div>
+                        <div><dt>Cabang</dt><dd>${escapeHtml(task.branchName)}</dd></div>
+                        <div><dt>Divisi</dt><dd>${escapeHtml(task.division)}</dd></div>
+                        <div><dt>Pembuat</dt><dd>${escapeHtml(task.creator)}</dd></div>
+                        <div><dt>Dibuat</dt><dd>${escapeHtml(formatDate(task.createdAt, true))}</dd></div>
+                    </dl>
+                </aside>
+            </div>
         `;
     }
 
-    function openTaskDetails(task) {
+    function openTaskDetails(task, commentId = null) {
         state.selectedTaskId = String(task.id);
         state.editingCommentId = null;
         renderTaskDetails(task);
         if (!elements.detailDialog.open) {
             elements.detailDialog.showModal();
+        }
+        if (commentId) {
+            window.requestAnimationFrame(() => {
+                const comment = elements.detailDialog.querySelector(`[data-task-comment-id="${CSS.escape(String(commentId))}"]`);
+                if (!comment) {
+                    notify('Komentar tidak lagi tersedia pada tugas ini.', 'error');
+                    return;
+                }
+
+                comment.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                comment.classList.add('is-highlighted');
+                comment.focus({ preventScroll: true });
+                window.setTimeout(() => comment.classList.remove('is-highlighted'), 4000);
+            });
         }
     }
 
@@ -683,10 +778,11 @@ if (root) {
         }
 
         state.pendingDelete = { type, taskId, commentId };
-        document.querySelector('#task-confirm-title').textContent = type === 'task' ? 'Hapus task?' : 'Hapus komentar?';
+        document.querySelector('#task-confirm-title').textContent = type === 'task' ? 'Arsipkan task?' : 'Hapus komentar?';
         document.querySelector('#task-confirm-message').textContent = type === 'task'
-            ? `Task “${task.title}” akan diarsipkan.`
+            ? `Task "${task.title}" akan diarsipkan.`
             : 'Komentar ini akan diarsipkan.';
+        document.querySelector('[data-confirm-delete]').textContent = type === 'task' ? 'Ya, Arsipkan' : 'Ya, Hapus';
         if (!elements.confirmDialog.open) {
             elements.confirmDialog.showModal();
         }
@@ -811,8 +907,19 @@ if (root) {
 
     function handleCommentAction(action, commentId) {
         const task = taskById(state.selectedTaskId);
+        if (!task) {
+            return;
+        }
+
+        if (action === 'cancel-edit') {
+            state.editingCommentId = null;
+            state.editingAssignmentId = null;
+            renderTaskDetails(task);
+            return;
+        }
+
         const comment = task?.comments.find((entry) => String(entry.id) === String(commentId));
-        if (!task || !comment) {
+        if (!comment) {
             return;
         }
 
@@ -828,10 +935,6 @@ if (root) {
             document.querySelector(`#task-comment-input-${CSS.escape(state.editingAssignmentId)}`)?.focus();
         } else if (action === 'delete') {
             requestDelete('comment', task.id, comment.id);
-        } else if (action === 'cancel-edit') {
-            state.editingCommentId = null;
-            state.editingAssignmentId = null;
-            renderTaskDetails(task);
         }
     }
 
@@ -860,7 +963,10 @@ if (root) {
             end: '',
         };
         document.querySelector('#task-search').value = '';
-        document.querySelector('#task-filter-branch').value = 'all';
+        const branchFilter = document.querySelector('#task-filter-branch');
+        if (branchFilter) {
+            branchFilter.value = 'all';
+        }
         document.querySelector('#task-filter-division').value = 'all';
         document.querySelector('#task-filter-assignee').value = 'all';
         document.querySelector('#task-filter-deadline').value = 'all';

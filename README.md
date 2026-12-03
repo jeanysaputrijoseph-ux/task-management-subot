@@ -13,6 +13,22 @@ Dashboard operasional Laravel dengan data task, pengguna, cabang, divisi, dan au
 
 Login tersedia di `/login`. Pengelolaan akun hanya tersedia bagi super admin. Cabang dan divisi dibuat atau digunakan kembali ketika task disimpan. Status overdue dihitung dari tenggat dan status task; daftar task menggunakan pagination.
 
+## Notifikasi real-time
+
+Notifikasi tugas disimpan per pengguna dan dikirim melalui Laravel Reverb. Konfigurasikan `BROADCAST_CONNECTION=reverb` beserta `REVERB_APP_*`, `REVERB_HOST`, `REVERB_PORT`, `REVERB_SCHEME`, dan variabel `VITE_REVERB_*` terkait di environment deployment. Nilai pada `.env.example` hanya untuk pengembangan lokal; gunakan kredensial Reverb yang unik di deployment dan bangun ulang aset setelah mengubah variabel `VITE_*`.
+
+Untuk pengembangan, jalankan aplikasi, Vite, Reverb, worker antrean, dan scheduler di proses terpisah:
+
+```sh
+php artisan serve
+npm run dev
+php artisan reverb:start
+php artisan queue:work
+php artisan schedule:work
+```
+
+Worker antrean diperlukan agar broadcast sampai ke browser; scheduler menjalankan pemeriksaan tenggat setiap menit. Di produksi, jalankan Reverb dan worker sebagai layanan yang selalu aktif, serta atur cron scheduler Laravel untuk menjalankan `php artisan schedule:run` setiap menit. Gunakan HTTPS/WSS di deployment.
+
 ## Validasi
 
 Jalankan `php artisan test`.

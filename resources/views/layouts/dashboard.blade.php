@@ -5,10 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#ffffff">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>@yield('title', 'Dashboard Super Admin') · Sukarobot</title>
+    <title>@yield('title', 'Dashboard') - Sukarobot Task Management</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
+    <script>
+        if (localStorage.getItem('sidebar-collapsed') === 'true') {
+            document.documentElement.classList.add('sidebar-collapsed');
+        }
+    </script>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="dashboard-body">
@@ -17,13 +22,18 @@
             <div class="sidebar__top">
                 <a class="brand brand--sidebar" href="{{ route('dashboard') }}" aria-label="Sukarobot Dashboard">
                     <img class="brand__logo" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
+                    <img class="brand__logo brand__logo--compact" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
                 </a>
-                <x-dashboard.navigation />
+                <x-dashboard.navigation :branches="$navigationBranches" />
             </div>
             <div class="sidebar__bottom">
                 <details class="sidebar-profile-menu">
                     <summary class="sidebar-profile-menu__trigger">
-                        <span class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</span>
+                        @if (auth()->user()->profile_photo_path)
+                            <img class="profile-avatar profile-avatar--image" src="{{ \Illuminate\Support\Facades\Storage::disk('public')->url(auth()->user()->profile_photo_path) }}" alt="">
+                        @else
+                            <span class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</span>
+                        @endif
                         <span class="sidebar__profile-copy"><strong>{{ auth()->user()->name }}</strong><small>{{ \Illuminate\Support\Str::title(str_replace('_', ' ', auth()->user()->role)) }}</small></span>
                         <span class="material-symbols-outlined sidebar-profile-menu__chevron" aria-hidden="true">expand_more</span>
                     </summary>
@@ -51,10 +61,14 @@
                     <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
             </div>
-            <x-dashboard.navigation variant="mobile" />
+            <x-dashboard.navigation variant="mobile" :branches="$navigationBranches" />
             <details class="mobile-drawer__profile sidebar-profile-menu">
                 <summary class="sidebar-profile-menu__trigger">
-                    <span class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</span>
+                    @if (auth()->user()->profile_photo_path)
+                        <img class="profile-avatar profile-avatar--image" src="{{ \Illuminate\Support\Facades\Storage::disk('public')->url(auth()->user()->profile_photo_path) }}" alt="">
+                    @else
+                        <span class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</span>
+                    @endif
                     <span class="sidebar__profile-copy"><strong>{{ auth()->user()->name }}</strong><small>{{ \Illuminate\Support\Str::title(str_replace('_', ' ', auth()->user()->role)) }}</small></span>
                     <span class="material-symbols-outlined sidebar-profile-menu__chevron" aria-hidden="true">expand_more</span>
                 </summary>
@@ -77,12 +91,81 @@
                     <a class="brand brand--mobile" href="{{ route('dashboard') }}">
                         <img class="brand__logo" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
                     </a>
-                    <div class="breadcrumb"><span class="material-symbols-outlined" aria-hidden="true">home</span><span>/</span><span>@if (request()->routeIs('tasks.*'))Manajemen Tugas @elseif (request()->routeIs('users.*'))Manajemen Pengguna @elseif (request()->routeIs('settings.*'))Pengaturan @else Dashboard @endif</span></div>
+                    <div class="breadcrumb">
+                        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+                        <span>/</span>
+                        @if (request()->routeIs('branches.*'))
+                            <a href="{{ route('branches.index') }}">Branch Management</a>
+                            <span>/</span>
+                            @if (request()->routeIs('branches.index'))
+                                <span>Dashboard</span>
+                            @elseif (request()->routeIs('branches.create'))
+                                <span>Tambah Cabang</span>
+                            @elseif (($breadcrumbBranch = request()->route('branch')) instanceof \App\Models\Branch)
+                                <a href="{{ route('branches.show', $breadcrumbBranch) }}">{{ $breadcrumbBranch->name }}</a>
+                                <span>/</span>
+                                @if (request()->routeIs('branches.show'))
+                                    @php
+                                        $branchTabLabels = [
+                                            'overview' => 'Overview',
+                                            'members' => 'Members',
+                                            'divisions' => 'Divisions',
+                                            'tasks' => 'Tasks',
+                                            'activities' => 'Activities',
+                                        ];
+                                    @endphp
+                                    <span>{{ $branchTabLabels[request()->query('tab', 'overview')] ?? 'Overview' }}</span>
+                                @elseif (request()->routeIs('branches.schedule'))
+                                    <span>Jadwal</span>
+                                @elseif (request()->routeIs('branches.divisions.*'))
+                                    <span>{{ request()->routeIs('branches.divisions.create') ? 'Tambah Divisi' : (request()->routeIs('branches.divisions.edit') ? 'Ubah Divisi' : 'Divisions') }}</span>
+                                @else
+                                    <span>{{ request()->routeIs('branches.edit') ? 'Ubah Cabang' : 'Detail Cabang' }}</span>
+                                @endif
+                            @endif
+                        @elseif (request()->routeIs('tasks.*'))
+                            <span>Manajemen Tugas</span>
+                        @elseif (request()->routeIs('schedule.*'))
+                            <span>Jadwal</span>
+                        @elseif (request()->routeIs('reports.*'))
+                            <span>Reports &amp; Analytics</span>
+                        @elseif (request()->routeIs('audit-trail.*'))
+                            <span>Audit Trail</span>
+                        @elseif (request()->routeIs('users.*'))
+                            <span>Manajemen Pengguna</span>
+                        @elseif (request()->routeIs('settings.*'))
+                            <span>Pengaturan</span>
+                        @else
+                            <span>Dashboard</span>
+                        @endif
+                    </div>
                 </div>
                 <div class="topbar__actions">
-                    <a class="icon-button notification-button" href="{{ route('tasks.index', ['status' => 'overdue']) }}" aria-label="Lihat tugas terlambat" title="Tugas terlambat">
-                        <span class="material-symbols-outlined" aria-hidden="true">notifications</span>
-                    </a>
+                    <div
+                        class="notification-center"
+                        data-notification-center
+                        data-user-id="{{ auth()->id() }}"
+                        data-notifications-url="{{ route('notifications.index') }}"
+                        data-read-all-url="{{ route('notifications.read-all') }}"
+                        data-read-url-template="{{ route('notifications.read', ['notification' => '__notification__']) }}"
+                        data-timezone="{{ config('app.timezone') }}"
+                    >
+                        <button class="icon-button notification-button" type="button" data-notification-toggle aria-expanded="false" aria-controls="notification-panel" aria-label="Buka pusat notifikasi" title="Notifikasi">
+                            <span class="material-symbols-outlined" aria-hidden="true">notifications</span>
+                            <span class="notification-count" data-notification-count hidden></span>
+                        </button>
+                        <section class="notification-panel" id="notification-panel" aria-labelledby="notification-panel-title" hidden>
+                            <header class="notification-panel__header">
+                                <div>
+                                    <h2 id="notification-panel-title">Notifikasi</h2>
+                                    <span data-notification-connection aria-live="polite" hidden></span>
+                                </div>
+                                <button type="button" data-notification-read-all disabled>Tandai sudah dibaca</button>
+                            </header>
+                            <p class="notification-panel__status" data-notification-status role="status" hidden></p>
+                            <div class="notification-panel__list" data-notification-list tabindex="-1" aria-label="Daftar notifikasi"></div>
+                        </section>
+                    </div>
                 </div>
             </header>
 
@@ -91,17 +174,14 @@
             </main>
         </div>
 
-        <nav class="mobile-bottom-nav" aria-label="Navigasi cepat">
-            <a href="{{ route('dashboard') }}" @if (request()->routeIs('dashboard')) aria-current="page" @endif><span class="material-symbols-outlined" aria-hidden="true">dashboard</span><span>Dashboard</span></a>
-            <a href="{{ route('tasks.index') }}" @if (request()->routeIs('tasks.*')) aria-current="page" @endif><span class="material-symbols-outlined" aria-hidden="true">assignment</span><span>Tugas</span></a>
-            <a href="{{ route('dashboard') }}#distribution"><span class="material-symbols-outlined" aria-hidden="true">insights</span><span>Reports</span></a>
-        </nav>
     </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true" hidden>
         <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
         <span id="toast-message"></span>
     </div>
+
+    <div class="notification-toast-container" data-notification-toasts aria-live="polite" aria-relevant="additions text"></div>
 
     @stack('dialogs')
     @stack('scripts')

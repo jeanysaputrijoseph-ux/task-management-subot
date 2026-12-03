@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TaskStatus extends Model
 {
-    protected $fillable = ['slug', 'name', 'progress', 'is_default', 'sort_order'];
+    protected $fillable = ['slug', 'name', 'progress', 'color', 'is_default', 'sort_order'];
 
     protected function casts(): array
     {

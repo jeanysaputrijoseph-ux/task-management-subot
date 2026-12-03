@@ -99,10 +99,12 @@
                         </label>
                     </div>
                 </div>
-                <label class="task-filter-field filter-panel__select">
-                    <span class="task-filter-label field-label">Cabang Operasional</span>
-                    <select id="task-filter-branch" class="field-control" aria-label="Filter cabang"><option value="all">Semua Cabang</option></select>
-                </label>
+                @unless (auth()->user()->isBranchAdmin())
+                    <label class="task-filter-field filter-panel__select">
+                        <span class="task-filter-label field-label">Cabang Operasional</span>
+                        <select id="task-filter-branch" class="field-control" aria-label="Filter cabang"><option value="all">Semua Cabang</option></select>
+                    </label>
+                @endunless
                 <label class="task-filter-field filter-panel__select">
                     <span class="task-filter-label field-label">Divisi Tim</span>
                     <select id="task-filter-division" class="field-control" aria-label="Filter divisi"><option value="all">Semua Divisi</option></select>
@@ -131,7 +133,7 @@
                     </select>
                 </label>
                 <button class="task-reset-button reset-button" type="reset" data-action="reset-task-filters">
-                    <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span> Reset Filter
+                    <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Reset Filter
                 </button>
                 <div class="task-filter-summary">
                     <div><span>Filter Aktif:</span><span id="task-active-filters">Semua task</span></div>
@@ -144,7 +146,7 @@
             <nav class="task-status-tabs" aria-label="Filter status task">
                 <button type="button" class="is-active" data-status-tab="all" aria-pressed="true">Semua</button>
                 @foreach ($statuses as $status)
-                    <button type="button" data-status-tab="{{ $status->slug }}" aria-pressed="false">{{ $status->name }}</button>
+                    <button type="button" style="--status-color: {{ $status->color }}" data-status-tab="{{ $status->slug }}" aria-pressed="false"><span class="task-status-tabs__dot" aria-hidden="true"></span>{{ $status->name }}</button>
                 @endforeach
                 <button type="button" data-status-tab="overdue" aria-pressed="false">Terlambat</button>
             </nav>
@@ -162,7 +164,7 @@
                             <th scope="col">Tenggat</th>
                             <th scope="col">Prioritas</th>
                             <th scope="col">Status</th>
-                            <th scope="col"><span class="sr-only">Aksi</span></th>
+                            <th scope="col">Aksi</th>
                         </tr>
                     </thead>
                     <tbody id="task-table-body"></tbody>
@@ -194,7 +196,9 @@
             <form id="task-form" data-task-form enctype="multipart/form-data" novalidate>
                 <div class="dialog__header">
                     <div><h2 id="task-form-title">Buat Task Baru</h2></div>
-                    <button class="icon-button" type="button" data-close-dialog aria-label="Tutup">×</button>
+                    <button class="icon-button" type="button" data-close-dialog aria-label="Tutup">
+                        <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                    </button>
                 </div>
                 <div class="dialog__body">
                     <div class="task-form-layout">
@@ -232,13 +236,15 @@
                             @if (auth()->user()->role === 'staff')
                                 <p class="task-form-note">Task ini akan ditugaskan kepada akun Anda.</p>
                             @else
-                                <div class="form-field" data-assignee-picker>
+                                <div class="form-field assignee-picker" data-assignee-picker data-assignee-search-url="{{ route('tasks.assignees') }}">
                                     <label for="task-assignee-search">Penerima task</label>
-                                    <input id="task-assignee-search" type="search" placeholder="Cari nama, cabang, atau divisi…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="task-assignee-results" aria-describedby="task-assignee-help" data-assignee-search>
-                                    <div class="assignee-picker__selected" data-assignee-selected aria-live="polite"></div>
-                                    <div class="assignee-picker__results" id="task-assignee-results" role="listbox" aria-label="Pilih penerima task" aria-multiselectable="true" hidden data-assignee-results></div>
-                                    <select class="assignee-picker__native" name="assignee_ids[]" multiple size="5" required aria-describedby="task-assignee-help" data-assignee-options></select>
-                                    <small id="task-assignee-help">Pilih satu atau beberapa karyawan. Cabang dan divisi mengikuti profil akun.</small>
+                                    <div class="assignee-picker__control">
+                                        <input id="task-assignee-search" type="search" placeholder="Cari nama, username, cabang, atau divisi…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="task-assignee-results" aria-describedby="task-assignee-help" data-assignee-search>
+                                        <div class="assignee-picker__selected" data-assignee-selected aria-live="polite"></div>
+                                        <div class="assignee-picker__results" id="task-assignee-results" role="listbox" aria-label="Pilih penerima task" aria-multiselectable="true" hidden data-assignee-results></div>
+                                        <select class="assignee-picker__native" name="assignee_ids[]" multiple size="5" required aria-describedby="task-assignee-help" data-assignee-options></select>
+                                    </div>
+                                    <small id="task-assignee-help">Pilih satu atau beberapa penerima. Nama, username, cabang, dan divisi mengikuti profil akun.</small>
                                 </div>
                             @endif
                             <label class="form-field" for="task-due">Deadline
@@ -275,18 +281,31 @@
         <dialog class="dialog task-dialog task-detail-dialog" id="task-detail-dialog" aria-labelledby="task-detail-title">
             <div class="dialog__header">
                 <div><span class="dialog__eyebrow" id="task-detail-code"></span><h2 id="task-detail-title">Detail Tugas</h2></div>
-                <button class="icon-button" type="button" data-close-dialog aria-label="Tutup">×</button>
+                <div class="task-detail-header-actions">
+                    <div class="task-detail-actions" id="task-detail-actions"></div>
+                    <button class="icon-button task-detail-close-button" type="button" data-close-dialog aria-label="Tutup">
+                        <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                    </button>
+                </div>
             </div>
             <div class="dialog__body" id="task-detail-content"></div>
         </dialog>
 
         <dialog class="dialog task-confirm-dialog" id="task-confirm-dialog" aria-labelledby="task-confirm-title">
             <form method="dialog">
-                <div class="dialog__header"><div><span class="dialog__eyebrow">KONFIRMASI</span><h2 id="task-confirm-title">Hapus tugas?</h2></div></div>
+                <div class="dialog__header">
+                    <div class="task-confirm-dialog__heading">
+                        <span class="material-symbols-outlined task-confirm-dialog__icon" aria-hidden="true">warning</span>
+                        <div>
+                            <span class="dialog__eyebrow">KONFIRMASI</span>
+                            <h2 id="task-confirm-title">Arsipkan task?</h2>
+                        </div>
+                    </div>
+                </div>
                 <p id="task-confirm-message"></p>
                 <div class="dialog__footer">
-                    <button class="button button--subtle" value="cancel">Batal</button>
-                    <button class="button button--danger" type="button" data-confirm-delete>Ya, Hapus</button>
+                    <button class="button button--outline-neutral" value="cancel">Batal</button>
+                    <button class="button button--danger" type="button" data-confirm-delete>Ya, Arsipkan</button>
                 </div>
             </form>
         </dialog>

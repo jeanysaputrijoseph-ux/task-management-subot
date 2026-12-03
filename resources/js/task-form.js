@@ -231,40 +231,42 @@ function displayName(option) {
     return option.dataset.name || option.textContent.split(' · ')[0];
 }
 
-function renderAssigneePicker(picker) {
+function renderAssigneePicker(picker, { loading = false, message = null } = {}) {
     const search = picker.querySelector('[data-assignee-search]');
     const select = picker.querySelector('[data-assignee-options]');
     const selected = picker.querySelector('[data-assignee-selected]');
     const results = picker.querySelector('[data-assignee-results]');
-    const query = search.value.trim().toLocaleLowerCase();
     const currentSelection = selectedOptions(select);
 
     selected.innerHTML = currentSelection.map((option) => `
-        <span class="assignee-chip">
+        <span class="assignee-chip" title="${escapeHtml(option.dataset.username ? `@${option.dataset.username}` : displayName(option))}">
             <span class="assignee-chip__avatar" aria-hidden="true">${escapeHtml(initials(displayName(option)))}</span>
             <span class="assignee-chip__name">${escapeHtml(displayName(option))}</span>
             <button type="button" data-assignee-remove="${escapeHtml(option.value)}" aria-label="Hapus ${escapeHtml(displayName(option))} dari penerima">×</button>
         </span>
     `).join('');
 
-    const matches = query
-        ? [...select.options].filter((option) => !option.hidden && option.textContent.toLocaleLowerCase().includes(query))
-        : [];
-    results.innerHTML = matches.length
-        ? matches.map((option, index) => `
-            <button type="button" class="assignee-picker__option" id="${escapeHtml(results.id)}-option-${escapeHtml(option.value)}" role="option" aria-selected="${option.selected}" aria-current="${index === 0 ? 'true' : 'false'}" data-assignee-option="${escapeHtml(option.value)}">
+    const matches = [...select.options].filter((option) => option.dataset.searchResult === 'true');
+    results.innerHTML = loading
+        ? '<p class="assignee-picker__empty assignee-picker__loading" role="status">Mencari penerima…</p>'
+        : message
+            ? `<p class="assignee-picker__empty" role="alert">${escapeHtml(message)}</p>`
+            : matches.length
+                ? matches.map((option) => `
+            <button type="button" class="assignee-picker__option" id="${escapeHtml(results.id)}-option-${escapeHtml(option.value)}" role="option" aria-selected="${option.selected}" aria-current="false" data-assignee-option="${escapeHtml(option.value)}">
                 <span class="assignee-chip__avatar" aria-hidden="true">${escapeHtml(initials(displayName(option)))}</span>
-                <span><strong>${escapeHtml(displayName(option))}</strong><small>${escapeHtml(option.dataset.branch || 'Tanpa cabang')} · ${escapeHtml(option.dataset.division || 'Tanpa divisi')}</small></span>
+                <span class="assignee-picker__identity">
+                    <strong>${escapeHtml(displayName(option))}</strong>
+                    <small>${escapeHtml(option.dataset.username ? `@${option.dataset.username}` : 'Username belum diatur')}</small>
+                    <small>${escapeHtml(option.dataset.branch || 'Tanpa cabang')} · ${escapeHtml(option.dataset.division || 'Tanpa divisi')}</small>
+                </span>
                 <span class="assignee-picker__check" aria-hidden="true">${option.selected ? '✓' : '+'}</span>
             </button>
         `).join('')
-        : '<p class="assignee-picker__empty">Tidak ada penerima yang cocok.</p>';
-    results.hidden = query.length === 0;
+                : '<p class="assignee-picker__empty">Tidak ada penerima yang cocok.</p>';
+    results.hidden = search.value.trim().length === 0;
     search.setAttribute('aria-expanded', String(!results.hidden));
     search.removeAttribute('aria-activedescendant');
-    if (query && matches.length) {
-        search.setAttribute('aria-activedescendant', `${results.id}-option-${matches[0].value}`);
-    }
 }
 
 export function refreshAssigneePicker(form) {
@@ -282,6 +284,9 @@ function initializeAssigneePicker(form) {
 
     const search = picker.querySelector('[data-assignee-search]');
     const select = picker.querySelector('[data-assignee-options]');
+    let searchTimeout = null;
+    let searchRequest = null;
+    let searchSequence = 0;
     picker.dataset.initialized = 'true';
     picker.dataset.required = String(select.required);
     picker.classList.add('is-enhanced');
@@ -289,9 +294,83 @@ function initializeAssigneePicker(form) {
     select.setAttribute('aria-hidden', 'true');
     select.tabIndex = -1;
 
+    const clearSearchResults = () => {
+        [...select.options].forEach((option) => {
+            option.dataset.searchResult = 'false';
+            if (!option.selected) {
+                option.remove();
+            }
+        });
+    };
+    const cancelSearch = () => {
+        window.clearTimeout(searchTimeout);
+        searchRequest?.abort();
+        searchRequest = null;
+        searchSequence += 1;
+    };
+    const loadAssignees = async (query, sequence) => {
+        searchRequest = new AbortController();
+        try {
+            const url = new URL(picker.dataset.assigneeSearchUrl, window.location.origin);
+            url.searchParams.set('q', query);
+            const response = await fetch(url, {
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+                signal: searchRequest.signal,
+            });
+            if (!response.ok) {
+                throw new Error(`Pencarian penerima gagal (HTTP ${response.status}).`);
+            }
+
+            const payload = await response.json();
+            if (sequence !== searchSequence) {
+                return;
+            }
+
+            clearSearchResults();
+            payload.assignees.forEach((assignee) => {
+                const id = String(assignee.id);
+                let option = [...select.options].find((item) => item.value === id);
+                const label = `${assignee.name} · ${assignee.branch?.name ?? 'Tanpa cabang'} · ${assignee.division?.name ?? 'Tanpa divisi'}`;
+                if (!option) {
+                    option = new Option(label, id);
+                    select.add(option);
+                } else {
+                    option.textContent = label;
+                }
+                option.dataset.name = assignee.name;
+                option.dataset.username = assignee.username ?? '';
+                option.dataset.branch = assignee.branch?.name ?? 'Tanpa cabang';
+                option.dataset.division = assignee.division?.name ?? 'Tanpa divisi';
+                option.dataset.searchResult = 'true';
+            });
+            renderAssigneePicker(picker);
+        } catch (error) {
+            if (error.name === 'AbortError' || sequence !== searchSequence) {
+                return;
+            }
+
+            renderAssigneePicker(picker, { message: 'Pencarian gagal. Silakan coba lagi.' });
+            console.error(error);
+        } finally {
+            if (sequence === searchSequence) {
+                searchRequest = null;
+            }
+        }
+    };
     search.addEventListener('input', () => {
         search.setCustomValidity('');
-        renderAssigneePicker(picker);
+        cancelSearch();
+        clearSearchResults();
+        const query = search.value.trim();
+        if (!query) {
+            renderAssigneePicker(picker);
+            return;
+        }
+
+        const sequence = searchSequence;
+        renderAssigneePicker(picker, { loading: true });
+        searchTimeout = window.setTimeout(() => loadAssignees(query, sequence), 250);
     });
     search.addEventListener('keydown', (event) => {
         const options = [...picker.querySelectorAll('[data-assignee-option]')];
@@ -302,15 +381,19 @@ function initializeAssigneePicker(form) {
                 return;
             }
             const direction = event.key === 'ArrowDown' ? 1 : -1;
-            const nextIndex = (activeIndex + direction + options.length) % options.length;
+            const nextIndex = activeIndex < 0
+                ? (event.key === 'ArrowDown' ? 0 : options.length - 1)
+                : (activeIndex + direction + options.length) % options.length;
             options.forEach((option, index) => option.setAttribute('aria-current', String(index === nextIndex)));
             search.setAttribute('aria-activedescendant', options[nextIndex].id);
-        } else if (event.key === 'Enter' && activeIndex >= 0) {
+        } else if (event.key === 'Enter') {
             event.preventDefault();
-            options[activeIndex].click();
+            if (activeIndex >= 0) {
+                options[activeIndex].click();
+            }
         } else if (event.key === 'Escape') {
             search.value = '';
-            renderAssigneePicker(picker);
+            search.dispatchEvent(new Event('input', { bubbles: true }));
         }
     });
     picker.addEventListener('click', (event) => {
@@ -344,7 +427,7 @@ function initializeAssigneePicker(form) {
     form.addEventListener('reset', () => {
         window.setTimeout(() => {
             search.value = '';
-            renderAssigneePicker(picker);
+            search.dispatchEvent(new Event('input', { bubbles: true }));
         });
     });
 
@@ -369,10 +452,10 @@ export function initializeTaskFormEnhancements() {
 
     document.addEventListener('click', (event) => {
         document.querySelectorAll('[data-assignee-picker]').forEach((picker) => {
-            if (!picker.contains(event.target)) {
+            if (!event.composedPath().includes(picker)) {
                 const search = picker.querySelector('[data-assignee-search]');
                 search.value = '';
-                renderAssigneePicker(picker);
+                search.dispatchEvent(new Event('input', { bubbles: true }));
             }
         });
     });

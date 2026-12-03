@@ -1,11 +1,116 @@
 import './task-management.js';
 import './user-management.js';
+import './branch-management.js';
+import './notification-center.js';
 import { initializeTaskFormEnhancements } from './task-form.js';
 
 const drawer = document.querySelector('#mobile-drawer');
 const drawerBackdrop = document.querySelector('#drawer-backdrop');
+const sidebarCollapseKey = 'sidebar-collapsed';
+const sidebarFlyoutMode = window.matchMedia('(min-width: 1024px) and (max-width: 1240px)');
+
+function isSidebarFlyoutMode() {
+    return sidebarFlyoutMode.matches
+        || document.body.classList.contains('sidebar-collapsed')
+        || document.documentElement.classList.contains('sidebar-collapsed');
+}
+
+function positionSidebarFlyout(menu) {
+    if (!menu.open || !isSidebarFlyoutMode()) return;
+
+    const sidebar = document.querySelector('.sidebar');
+    const summary = menu.querySelector('summary');
+    const submenu = menu.querySelector('.navigation__branch-submenu');
+
+    if (!sidebar || !summary || !submenu) return;
+
+    const sidebarBounds = sidebar.getBoundingClientRect();
+    const summaryBounds = summary.getBoundingClientRect();
+    const submenuHeight = submenu.getBoundingClientRect().height;
+    const top = Math.min(
+        Math.max(12, summaryBounds.top),
+        Math.max(12, window.innerHeight - submenuHeight - 12),
+    );
+
+    submenu.style.left = `${Math.round(sidebarBounds.right + 8)}px`;
+    submenu.style.top = `${Math.round(top)}px`;
+}
+
+document.querySelectorAll('[data-navigation-flyout]').forEach((menu) => {
+    menu.addEventListener('toggle', () => positionSidebarFlyout(menu));
+
+    if (menu.open) positionSidebarFlyout(menu);
+});
+
+window.addEventListener('resize', () => {
+    document.querySelectorAll('[data-navigation-flyout][open]').forEach(positionSidebarFlyout);
+});
+
+function syncSidebarCollapseButton() {
+    const isCollapsed = document.body.classList.contains('sidebar-collapsed');
+    const button = document.querySelector('[data-action="toggle-sidebar"]');
+
+    document.querySelectorAll('.sidebar .navigation__text').forEach((text) => {
+        const link = text.closest('a, summary, button');
+        if (!link) return;
+
+        if (isCollapsed) {
+            link.setAttribute('title', text.textContent.trim());
+        } else {
+            link.removeAttribute('title');
+        }
+    });
+
+    if (button) {
+        button.setAttribute('aria-label', isCollapsed ? 'Luaskan sidebar' : 'Ciutkan sidebar');
+        button.setAttribute('title', isCollapsed ? 'Luaskan sidebar' : 'Ciutkan sidebar');
+    }
+}
+
+if (localStorage.getItem(sidebarCollapseKey) === 'true') {
+    document.body.classList.add('sidebar-collapsed');
+    document.documentElement.classList.add('sidebar-collapsed');
+} else {
+    document.documentElement.classList.remove('sidebar-collapsed');
+}
+
+syncSidebarCollapseButton();
 
 initializeTaskFormEnhancements();
+
+document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const toggle = target?.closest('[data-password-toggle]');
+
+    if (!(toggle instanceof HTMLButtonElement)) return;
+
+    const input = toggle.closest('[data-password-control]')?.querySelector('input');
+    if (!(input instanceof HTMLInputElement)) return;
+
+    const isPasswordVisible = input.type === 'password';
+
+    input.type = isPasswordVisible ? 'text' : 'password';
+    toggle.setAttribute('aria-pressed', String(isPasswordVisible));
+    toggle.setAttribute('aria-label', isPasswordVisible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi');
+    toggle.querySelector('[data-password-eye]')?.toggleAttribute('hidden', isPasswordVisible);
+    toggle.querySelector('[data-password-eye-off]')?.toggleAttribute('hidden', !isPasswordVisible);
+});
+
+const reportsPeriodSelect = document.querySelector('#reports-period');
+const reportsDateRange = document.querySelector('.reports-date-range');
+
+function syncReportsDateRange() {
+    if (!reportsPeriodSelect || !reportsDateRange) return;
+
+    const isCustomRange = reportsPeriodSelect.value === 'custom';
+    reportsDateRange.hidden = !isCustomRange;
+    reportsDateRange.querySelectorAll('input[type="date"]').forEach((input) => {
+        input.required = isCustomRange;
+    });
+}
+
+reportsPeriodSelect?.addEventListener('change', syncReportsDateRange);
+syncReportsDateRange();
 
 for (const deadline of document.querySelectorAll('#task-due, #task-form [name="due_at"]')) {
     const now = new Date(Date.now() + 60_000);
@@ -32,18 +137,42 @@ function submitFilters(form) {
     form?.requestSubmit();
 }
 
-const dashboardFilterScrollTargetKey = 'dashboard-filter-scroll-target';
-const dashboardFilterScrollPositionKey = 'dashboard-filter-scroll-position';
+const filterScrollTargetKey = 'filter-scroll-target';
+const filterScrollPositionKey = 'filter-scroll-position';
 
-function rememberDashboardFilterScroll(target) {
-    sessionStorage.setItem(dashboardFilterScrollTargetKey, `${target.pathname}${target.search}`);
-    sessionStorage.setItem(dashboardFilterScrollPositionKey, String(window.scrollY));
+function rememberFilterScroll(target) {
+    sessionStorage.setItem(filterScrollTargetKey, `${target.pathname}${target.search}`);
+    sessionStorage.setItem(filterScrollPositionKey, String(window.scrollY));
 }
 
 document.addEventListener('submit', (event) => {
     const form = event.target;
 
-    if (!(form instanceof HTMLFormElement) || form.id !== 'dashboard-filters') return;
+    if (!(form instanceof HTMLFormElement)) return;
+
+    if (form.dataset.confirmMessage && !window.confirm(form.dataset.confirmMessage)) {
+        event.preventDefault();
+        return;
+    }
+
+    if (form.matches('.reports-filters, .reports-subfilters')) {
+        form.setAttribute('aria-busy', 'true');
+        const submitButton = event.submitter instanceof HTMLButtonElement
+            ? event.submitter
+            : form.querySelector('button[type="submit"]');
+
+        if (submitButton) {
+            submitButton.disabled = true;
+            submitButton.textContent = submitButton.dataset.loadingText || 'Memuat…';
+        }
+
+    }
+
+    if (event.defaultPrevented
+        || form.method.toLowerCase() !== 'get'
+        || (form.target && form.target.toLowerCase() !== '_self')) {
+        return;
+    }
 
     const target = new URL(form.action, window.location.href);
     const query = new URLSearchParams();
@@ -53,33 +182,60 @@ document.addEventListener('submit', (event) => {
     }
 
     target.search = query.toString();
-    rememberDashboardFilterScroll(target);
+    rememberFilterScroll(target);
 });
 
 window.addEventListener('pageshow', () => {
-    const expectedTarget = sessionStorage.getItem(dashboardFilterScrollTargetKey);
-    const savedPosition = sessionStorage.getItem(dashboardFilterScrollPositionKey);
+    const expectedTarget = sessionStorage.getItem(filterScrollTargetKey);
+    const savedPosition = sessionStorage.getItem(filterScrollPositionKey);
 
     if (expectedTarget === null || savedPosition === null) return;
 
-    sessionStorage.removeItem(dashboardFilterScrollTargetKey);
-    sessionStorage.removeItem(dashboardFilterScrollPositionKey);
+    sessionStorage.removeItem(filterScrollTargetKey);
+    sessionStorage.removeItem(filterScrollPositionKey);
 
     if (expectedTarget !== `${window.location.pathname}${window.location.search}`) return;
 
     const scrollPosition = Number(savedPosition);
 
     if (Number.isFinite(scrollPosition) && scrollPosition >= 0) {
-        window.requestAnimationFrame(() => window.scrollTo(0, scrollPosition));
+        window.requestAnimationFrame(() => window.scrollTo({ top: scrollPosition, behavior: 'instant' }));
     }
-}, { once: true });
+});
 
 document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const action = target?.closest('[data-action]')?.dataset.action;
+    const navigationFlyoutToggle = target?.closest('.sidebar .navigation__branch-toggle');
+    const navigationLink = target?.closest('.sidebar .navigation__link, .sidebar .navigation__branch-link');
+
+    if (navigationFlyoutToggle) {
+        const selectedMenu = navigationFlyoutToggle.closest('[data-navigation-flyout]');
+
+        document.querySelectorAll('.sidebar [data-navigation-flyout][open]').forEach((menu) => {
+            if (menu !== selectedMenu) menu.open = false;
+        });
+    }
+
+    if (navigationLink && !navigationFlyoutToggle) {
+        document.querySelectorAll('.sidebar [data-navigation-flyout][open]').forEach((menu) => {
+            menu.open = false;
+        });
+    } else if (target && !target.closest('.sidebar [data-navigation-flyout]')) {
+        document.querySelectorAll('.sidebar [data-navigation-flyout][open]').forEach((menu) => {
+            menu.open = false;
+        });
+    }
 
     if (target?.closest('[data-close-dialog]')) {
         target.closest('dialog')?.close();
+        return;
+    }
+
+    if (action === 'edit-task-status') {
+        const statusEditButton = target.closest('[data-action="edit-task-status"]');
+        statusEditButton.closest('.task-actions-menu')?.removeAttribute('open');
+        openDialog(statusEditButton.dataset.dialog);
         return;
     }
 
@@ -98,6 +254,16 @@ document.addEventListener('click', (event) => {
         return;
     }
 
+    if (action === 'open-edit-branch-dialog') {
+        openDialog('edit-branch-dialog');
+        return;
+    }
+
+    if (action === 'open-add-division-dialog') {
+        openDialog('add-division-dialog');
+        return;
+    }
+
     if (action === 'open-drawer' && drawer && drawerBackdrop) {
         drawer.inert = false;
         drawer.setAttribute('aria-hidden', 'false');
@@ -109,10 +275,16 @@ document.addEventListener('click', (event) => {
         closeDrawer();
     } else if (action === 'toggle-sidebar') {
         document.body.classList.toggle('sidebar-collapsed');
+        document.documentElement.classList.toggle('sidebar-collapsed');
+        localStorage.setItem(sidebarCollapseKey, document.body.classList.contains('sidebar-collapsed') ? 'true' : 'false');
+        syncSidebarCollapseButton();
+        document.querySelectorAll('.sidebar [data-navigation-flyout][open]').forEach(positionSidebarFlyout);
     } else if (action === 'reset-filters') {
         const form = document.querySelector('#dashboard-filters');
-        const target = new URL(form?.action ?? '/dashboard-super-admin', window.location.href);
-        rememberDashboardFilterScroll(target);
+        if (!form) return;
+
+        const target = new URL(form.action, window.location.href);
+        rememberFilterScroll(target);
         window.location.assign(target.href);
     }
 
@@ -122,6 +294,11 @@ document.addEventListener('click', (event) => {
 document.addEventListener('change', (event) => {
     const target = event.target;
     if (!(target instanceof HTMLSelectElement)) return;
+
+    if (target.id === 'branches-page-size') {
+        submitFilters(target.form);
+        return;
+    }
 
     if (target.id === 'period-filter') {
         const customRange = target.form?.querySelector('#custom-range');
@@ -155,8 +332,25 @@ document.addEventListener('change', (event) => {
 
 document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && drawer && !drawer.inert) closeDrawer();
+
+    if (event.key === 'Escape') {
+        const openFlyout = document.querySelector('.sidebar [data-navigation-flyout][open]');
+
+        if (openFlyout) {
+            openFlyout.open = false;
+            openFlyout.querySelector('.navigation__branch-toggle')?.focus();
+        }
+    }
 });
 
 if (drawerBackdrop) {
     drawerBackdrop.addEventListener('click', closeDrawer);
 }
+
+/**
+ * Echo exposes an expressive API for subscribing to channels and listening
+ * for events that are broadcast by Laravel. Echo and event broadcasting
+ * allow your team to quickly build robust real-time web applications.
+ */
+
+import './echo';

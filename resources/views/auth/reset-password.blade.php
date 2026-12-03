@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0d4b54">
-    <title>Atur Ulang Kata Sandi - Sukarobot Manajemen Tugas</title>
+    <title>Atur Ulang Kata Sandi - Sukarobot Task Management</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
@@ -29,10 +29,10 @@
                 <input id="email" name="email" type="email" value="{{ old('email') }}" placeholder="Masukkan alamat email" autocomplete="email" required autofocus>
             </label>
             <label class="form-field" for="password">Kata sandi baru
-                <input id="password" name="password" type="password" placeholder="Masukkan kata sandi baru" autocomplete="new-password" required>
+                <input id="password" name="password" type="password" minlength="8" maxlength="12" placeholder="Masukkan kata sandi baru (8-12 karakter)" autocomplete="new-password" required>
             </label>
             <label class="form-field" for="password_confirmation">Konfirmasi kata sandi
-                <input id="password_confirmation" name="password_confirmation" type="password" placeholder="Ulangi kata sandi baru" autocomplete="new-password" required>
+                <input id="password_confirmation" name="password_confirmation" type="password" minlength="8" maxlength="12" placeholder="Ulangi kata sandi baru" autocomplete="new-password" required>
             </label>
             <button class="button button--orange" type="submit">Simpan Kata Sandi</button>
             <a class="login-card__link" href="{{ route('password.request') }}">Minta Tautan Baru</a>

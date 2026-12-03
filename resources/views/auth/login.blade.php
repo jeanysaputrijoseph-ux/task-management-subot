@@ -30,12 +30,43 @@
             <label class="form-field" for="email">Username atau Email
                 <input id="email" name="email" type="text" value="{{ old('email') }}" placeholder="Username atau email" autocomplete="username" required autofocus>
             </label>
-            <label class="form-field" for="password">Kata sandi
-                <input id="password" name="password" type="password" placeholder="Masukkan Kata Sandi" autocomplete="current-password" required>
-            </label>
+            <div class="form-field">
+                <label for="password">Kata sandi</label>
+                <div class="login-password-control">
+                    <input id="password" name="password" type="password" placeholder="Masukkan Kata Sandi" autocomplete="current-password" required>
+                    <button class="login-password-toggle" type="button" data-password-toggle aria-label="Tampilkan kata sandi" aria-pressed="false">
+                        <svg data-password-eye aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M2.25 12s3.5-6 9.75-6 9.75 6 9.75 6-3.5 6-9.75 6-9.75-6-9.75-6Z"></path>
+                            <circle cx="12" cy="12" r="2.75"></circle>
+                        </svg>
+                        <svg data-password-eye-off aria-hidden="true" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M3 3l18 18"></path>
+                            <path d="M10.58 10.59a2 2 0 0 0 2.83 2.83"></path>
+                            <path d="M9.88 5.09A10.94 10.94 0 0 1 12 4.9c6.25 0 9.75 7.1 9.75 7.1a16.64 16.64 0 0 1-3.17 4.13"></path>
+                            <path d="M6.61 6.61C3.85 8.27 2.25 12 2.25 12s3.5 7.1 9.75 7.1a10.94 10.94 0 0 0 4.12-.8"></path>
+                        </svg>
+                    </button>
+                </div>
+            </div>
             <button class="button button--orange" type="submit">Masuk</button>
             <a class="login-card__link" href="{{ route('password.request') }}">Lupa Kata Sandi?</a>
         </form>
     </main>
+    <script>
+        const passwordInput = document.querySelector('#password');
+        const passwordToggle = document.querySelector('[data-password-toggle]');
+
+        if (passwordInput instanceof HTMLInputElement && passwordToggle instanceof HTMLButtonElement) {
+            passwordToggle.addEventListener('click', () => {
+                const isPasswordVisible = passwordInput.type === 'password';
+
+                passwordInput.type = isPasswordVisible ? 'text' : 'password';
+                passwordToggle.setAttribute('aria-pressed', String(isPasswordVisible));
+                passwordToggle.setAttribute('aria-label', isPasswordVisible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi');
+                passwordToggle.querySelector('[data-password-eye]')?.toggleAttribute('hidden', isPasswordVisible);
+                passwordToggle.querySelector('[data-password-eye-off]')?.toggleAttribute('hidden', !isPasswordVisible);
+            });
+        }
+    </script>
 </body>
 </html>
