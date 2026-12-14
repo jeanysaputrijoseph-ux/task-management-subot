@@ -343,6 +343,23 @@ class BranchController extends Controller
             : null;
 
         $taskStats = $this->summarizeBranchTasks($branch);
+        $userFormBranches = collect();
+        $userFormDivisionOptions = collect();
+
+        if ($filters['tab'] === 'members' && $branch->is_active && $request->user()->can('create', User::class)) {
+            $userFormBranches = Branch::query()
+                ->orderBy('name')
+                ->orderBy('id')
+                ->get(['id', 'name', 'code', 'is_active']);
+            $userFormDivisionOptions = Division::query()
+                ->with('branch:id,name')
+                ->where('is_active', true)
+                ->whereHas('branch', fn (Builder $query): Builder => $query->where('is_active', true))
+                ->when($request->user()->isBranchAdmin(), fn (Builder $query): Builder => $query->where('branch_id', $request->user()->branch_id))
+                ->orderBy('name')
+                ->orderBy('id')
+                ->get();
+        }
 
         return view('branches.show', [
             'branch' => $branch,
@@ -363,14 +380,26 @@ class BranchController extends Controller
                 : collect(),
             'activities' => $activities,
             'taskStats' => $taskStats,
+            'userFormBranches' => $userFormBranches,
+            'userFormDivisionOptions' => $userFormDivisionOptions,
         ]);
     }
 
-    public function edit(Branch $branch): View
+    public function edit(Request $request, Branch $branch): RedirectResponse
     {
         Gate::authorize('update', $branch);
 
-        return view('branches.form', ['branch' => $branch]);
+        $queryParameters = array_intersect_key(
+            $request->query(),
+            array_flip(['q', 'status', 'sort', 'direction', 'per_page', 'page']),
+        );
+        $queryParameters['edit'] = '1';
+
+        if ($request->boolean('return_to_dashboard')) {
+            $queryParameters['return_to_dashboard'] = '1';
+        }
+
+        return redirect()->route('branches.show', ['branch' => $branch] + $queryParameters);
     }
 
     public function update(Request $request, Branch $branch): RedirectResponse
@@ -394,7 +423,12 @@ class BranchController extends Controller
             );
         });
 
-        return redirect()->route('branches.show', $branch)->with('status', 'Informasi cabang berhasil diperbarui.');
+        $dashboardFilters = array_intersect_key(
+            $request->query(),
+            array_flip(['q', 'status', 'sort', 'direction', 'per_page', 'page']),
+        );
+
+        return redirect()->route('branches.index', $dashboardFilters)->with('status', 'Informasi cabang berhasil diperbarui.');
     }
 
     public function updateStatus(Request $request, Branch $branch): RedirectResponse

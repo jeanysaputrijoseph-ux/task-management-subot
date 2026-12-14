@@ -27,7 +27,7 @@ class ProfileTest extends TestCase
             ->assertSee('name="current_password"', false)
             ->assertSee('minlength="8" maxlength="12"', false)
             ->assertSee('data-password-toggle', false)
-            ->assertSee('Profile')
+            ->assertSee('Profil')
             ->assertDontSee('Unggah Foto Baru')
             ->assertSee('Gunakan format JPG/PNG, maks. 2MB.')
             ->assertSee('Logout')

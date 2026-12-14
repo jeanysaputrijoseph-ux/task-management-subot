@@ -97,7 +97,7 @@ class CalendarEventController extends Controller
 
         $isConnected = CalendarConnection::query()->where('user_id', $user->id)->exists();
         $query = CalendarEvent::query()
-            ->with(['creator', 'owner', 'branch', 'participants', 'taskAssignee.task', 'syncs'])
+            ->with(['creator', 'owner', 'branch', 'branches', 'participants', 'taskAssignee.task', 'syncs'])
             ->visibleTo($user, $branchContext)
             ->where(function ($query) use ($start, $end): void {
                 $query->where(function ($allDay) use ($start, $end): void {
@@ -139,6 +139,8 @@ class CalendarEventController extends Controller
         if ($user->isSuperAdmin() && $branchContext === null && isset($dates['branch_id'])) {
             $query->where(function ($branchScope) use ($dates): void {
                 $branchScope->where('branch_id', $dates['branch_id'])
+                    ->orWhere('is_all_branches', true)
+                    ->orWhereHas('branches', fn ($branches) => $branches->whereKey($dates['branch_id']))
                     ->orWhereHas('participants', fn ($participants) => $participants->where('users.branch_id', $dates['branch_id']));
             });
         }
@@ -179,7 +181,9 @@ class CalendarEventController extends Controller
         $participantIds = $this->participantIds($request->user(), $data, $events, $branchContext);
         $attributes = $this->attributes($data);
         if ($branchContext !== null) {
-            $attributes['branch_id'] = $branchContext->id;
+            $attributes['branch_ids'] = [(int) $branchContext->id];
+            $attributes['is_all_branches'] = false;
+            $attributes['branch_id'] = (int) $branchContext->id;
         }
         $event = $events->create(
             $request->user(),
@@ -215,9 +219,6 @@ class CalendarEventController extends Controller
             $calendarEvent->participants()->pluck('users.id')->map(static fn (int|string $id): int => (int) $id)->all(),
         );
         $attributes = $this->attributes($data);
-        if ($branchContext !== null) {
-            $attributes['branch_id'] = $branchContext->id;
-        }
         $event = $events->update(
             $request->user(),
             $calendarEvent,
@@ -254,7 +255,7 @@ class CalendarEventController extends Controller
     {
         $allDay = filter_var($request->input('is_all_day'), FILTER_VALIDATE_BOOLEAN);
         $canAssignBranch = $request->user()->isSuperAdmin() && $branchContext === null;
-        if (! $canAssignBranch && $request->exists('branch_id')) {
+        if (! $canAssignBranch && ($request->exists('branch_id') || $request->exists('branch_ids') || $request->exists('is_all_branches'))) {
             $events->recordAccessDenied($request->user(), $branchContext, null, 'set_schedule_branch_id');
         }
 
@@ -276,6 +277,17 @@ class CalendarEventController extends Controller
                 'distinct',
                 Rule::exists('users', 'id')->where('is_active', true),
             ],
+            'branch_ids' => $canAssignBranch
+                ? ['nullable', 'array']
+                : ['prohibited'],
+            'branch_ids.*' => [
+                'integer',
+                'distinct',
+                Rule::exists('branches', 'id'),
+            ],
+            'is_all_branches' => $canAssignBranch
+                ? ['nullable', 'boolean']
+                : ['prohibited'],
             'branch_id' => $canAssignBranch
                 ? ['nullable', 'integer', Rule::exists('branches', 'id')]
                 : ['prohibited'],
@@ -330,7 +342,7 @@ class CalendarEventController extends Controller
         $isAllDay = (bool) $data['is_all_day'];
         $timezone = $data['timezone'];
 
-        return [
+        $attributes = [
             'title' => $data['title'],
             'event_type' => $data['event_type'],
             'description' => $data['description'] ?? null,
@@ -346,8 +358,25 @@ class CalendarEventController extends Controller
             'start_date' => $isAllDay ? Carbon::parse($data['start_date'])->toDateString() : null,
             'end_date' => $isAllDay ? Carbon::parse($data['end_date'])->toDateString() : null,
             'timezone' => $timezone,
-            'branch_id' => $data['branch_id'] ?? null,
         ];
+
+        $isAllBranches = (bool) ($data['is_all_branches'] ?? false);
+
+        if (array_key_exists('branch_ids', $data)) {
+            $attributes['branch_ids'] = $isAllBranches
+                ? []
+                : array_map('intval', $data['branch_ids'] ?? []);
+            $attributes['branch_id'] = $isAllBranches ? null : ($attributes['branch_ids'][0] ?? null);
+            $attributes['is_all_branches'] = $isAllBranches;
+        } elseif (array_key_exists('branch_id', $data)) {
+            $attributes['branch_ids'] = $isAllBranches || ! isset($data['branch_id'])
+                ? []
+                : [(int) $data['branch_id']];
+            $attributes['branch_id'] = $isAllBranches ? null : ($data['branch_id'] ?? null);
+            $attributes['is_all_branches'] = $isAllBranches;
+        }
+
+        return $attributes;
     }
 
     /**
@@ -355,12 +384,11 @@ class CalendarEventController extends Controller
      */
     private function resource(CalendarEvent $event, User $viewer, bool $isConnected): array
     {
-        $event->loadMissing(['creator', 'owner', 'branch', 'participants.branch', 'participants.division', 'syncs']);
+        $event->loadMissing(['creator', 'owner', 'branch', 'branches', 'participants.branch', 'participants.division', 'syncs']);
         $canViewAllParticipants = $viewer->isSuperAdmin()
             || ($viewer->isBranchAdmin()
                 && $viewer->branch_id !== null
-                && $event->branch_id !== null
-                && (int) $event->branch_id === (int) $viewer->branch_id)
+                && $event->isScheduledForBranch((int) $viewer->branch_id))
             || (int) $event->created_by === (int) $viewer->id
             || (int) $event->owner_id === (int) $viewer->id;
 
@@ -400,7 +428,14 @@ class CalendarEventController extends Controller
             'owner' => $event->owner?->name,
             'participants' => $participants,
             'branch_id' => $event->branch_id,
-            'branch' => $event->branch?->name,
+            'branch_ids' => $event->branches->pluck('id')->map(static fn (int|string $id): int => (int) $id)->all(),
+            'is_all_branches' => $event->is_all_branches,
+            'branches' => $event->branches->pluck('name')->values(),
+            'branch' => $event->is_all_branches
+                ? 'Semua cabang'
+                : ($event->branches->isNotEmpty()
+                    ? $event->branches->pluck('name')->implode(', ')
+                    : $event->branch?->name),
             'task_assignee_id' => $event->task_assignee_id,
             'sync_status' => $this->syncStatus($event, $viewer, $isConnected),
             'can_update' => $event->cancelled_at === null
@@ -441,7 +476,7 @@ class CalendarEventController extends Controller
         CalendarEventService $events,
         string $attemptedAction,
     ): void {
-        if ($branchContext === null || (int) $event->branch_id === (int) $branchContext->id) {
+        if ($branchContext === null || $event->isScheduledForBranch($branchContext)) {
             return;
         }
 

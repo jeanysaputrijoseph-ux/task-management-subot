@@ -1,0 +1,90 @@
+<?php
+
+return [
+    'actions' => [
+        'audit' => [
+            'exported' => 'Audit diekspor',
+        ],
+        'auth' => [
+            'login_failed' => 'Gagal masuk',
+            'login_success' => 'Berhasil masuk',
+            'logout' => 'Keluar',
+        ],
+        'branch' => [
+            'created' => 'Cabang dibuat',
+            'status_updated' => 'Status cabang diperbarui',
+            'updated' => 'Cabang diperbarui',
+        ],
+        'calendar' => [
+            'event_access_denied' => 'Akses jadwal ditolak',
+            'event_created' => 'Jadwal dibuat',
+            'event_deleted' => 'Jadwal dihapus',
+            'event_updated' => 'Jadwal diperbarui',
+            'google_connected' => 'Google Calendar dihubungkan',
+            'google_disconnected' => 'Google Calendar diputuskan',
+            'google_event_deleted' => 'Acara Google Calendar dihapus',
+            'google_event_updated' => 'Acara Google Calendar diperbarui',
+            'task_event_cancelled' => 'Jadwal tenggat tugas dibatalkan',
+            'task_event_created' => 'Jadwal tenggat tugas dibuat',
+        ],
+        'calendar_event' => [
+            'google_change_rejected' => 'Perubahan dari Google Calendar ditolak',
+            'google_delete_rejected' => 'Penghapusan dari Google Calendar ditolak',
+            'google_imported' => 'Jadwal diimpor dari Google Calendar',
+            'sync_conflict_local_wins' => 'Konflik sinkronisasi dimenangkan data lokal',
+        ],
+        'division' => [
+            'created' => 'Divisi dibuat',
+            'status_updated' => 'Status divisi diperbarui',
+            'updated' => 'Divisi diperbarui',
+        ],
+        'status' => [
+            'created' => 'Status dibuat',
+            'deleted' => 'Status dihapus',
+            'updated' => 'Status diperbarui',
+        ],
+        'task' => [
+            'archived' => 'Tugas diarsipkan',
+            'assignment_cancelled' => 'Penugasan tugas dibatalkan',
+            'assignment_deadline_updated' => 'Tenggat waktu penugasan tugas diperbarui',
+            'assignment_reassigned' => 'Penugasan tugas dialihkan',
+            'comment_archived' => 'Komentar tugas diarsipkan',
+            'comment_created' => 'Komentar tugas ditambahkan',
+            'comment_updated' => 'Komentar tugas diperbarui',
+            'created' => 'Tugas dibuat',
+            'status_updated' => 'Status tugas diperbarui',
+            'updated' => 'Tugas diperbarui',
+        ],
+        'user' => [
+            'created' => 'Pengguna ditambahkan',
+            'deleted' => 'Pengguna dihapus',
+            'profile_password_updated' => 'Kata sandi profil diperbarui',
+            'profile_photo_removed' => 'Foto profil dihapus',
+            'profile_photo_updated' => 'Foto profil diperbarui',
+            'profile_updated' => 'Profil diperbarui',
+            'status_updated' => 'Status pengguna diperbarui',
+            'updated' => 'Data pengguna diperbarui',
+        ],
+    ],
+    'objects' => [
+        'audit_export' => 'Ekspor audit',
+        'authentication' => 'Autentikasi',
+        'branch' => 'Cabang',
+        'calendar_connection' => 'Koneksi Google Calendar',
+        'calendar_event' => 'Jadwal',
+        'division' => 'Divisi',
+        'task' => 'Tugas',
+        'task_status' => 'Status tugas',
+        'user' => 'Pengguna',
+    ],
+    'results' => [
+        'denied' => 'Ditolak',
+        'failed' => 'Gagal',
+        'success' => 'Berhasil',
+    ],
+    'roles' => [
+        'branch_admin' => 'Admin Cabang',
+        'staff' => 'Karyawan',
+        'super_admin' => 'Admin Super',
+    ],
+];

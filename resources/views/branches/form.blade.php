@@ -3,6 +3,9 @@
 @section('title', $branch ? 'Ubah Cabang' : 'Tambah Cabang')
 
 @section('content')
+    @php
+        $branchDashboardQuery = request()->only(['q', 'status', 'sort', 'direction', 'per_page', 'page']);
+    @endphp
     <div class="dashboard-content branches-page">
         @if ($errors->any())
             <div class="form-errors users-feedback-errors" role="alert">
@@ -21,11 +24,11 @@
                     </p>
                 </div>
             </div>
-            <a class="button button--subtle welcome-card__action" href="{{ $branch ? route('branches.show', $branch) : route('branches.index') }}">Kembali</a>
+            <a class="button button--subtle welcome-card__action" href="{{ route('branches.index', $branchDashboardQuery) }}">Kembali</a>
         </section>
 
         <section class="card branch-form-card" aria-label="Formulir data cabang">
-            <form method="POST" action="{{ $branch ? route('branches.update', $branch) : route('branches.store') }}" class="branch-form">
+            <form method="POST" action="{{ $branch ? route('branches.update', ['branch' => $branch] + $branchDashboardQuery) : route('branches.store') }}" class="branch-form">
                 @csrf
                 @if ($branch)
                     @method('PUT')
@@ -68,7 +71,7 @@
                     </label>
                 </div>
                 <div class="branch-form__actions">
-                    <a class="button button--subtle" href="{{ $branch ? route('branches.show', $branch) : route('branches.index') }}">Batal</a>
+                    <a class="button button--subtle" href="{{ route('branches.index', $branchDashboardQuery) }}">Batal</a>
                     <button class="button button--orange" type="submit">
                         <span class="material-symbols-outlined" aria-hidden="true">save</span>
                         <span>{{ $branch ? 'Simpan Perubahan' : 'Tambah Cabang' }}</span>

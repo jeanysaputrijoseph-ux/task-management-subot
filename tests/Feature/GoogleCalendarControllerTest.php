@@ -43,13 +43,15 @@ class GoogleCalendarControllerTest extends TestCase
         $connectResponse->assertRedirect();
         $state = session()->get('google_calendar_oauth_state');
         $this->assertIsString($state);
+        $tabId = explode('.', $state, 2)[0];
+        $this->assertMatchesRegularExpression('/\A[a-f0-9]{32}\z/', $tabId);
 
         $this->withSession([
             'google_calendar_oauth_state' => $state,
             'google_calendar_oauth_user_id' => $user->id,
             'google_calendar_oauth_return_route' => 'settings.index',
         ])->get(route('schedule.google.callback', ['state' => $state, 'code' => 'authorization-code']))
-            ->assertRedirect(route('settings.index'));
+            ->assertRedirect(route('settings.index', ['tab_id' => $tabId]));
 
         $connection = CalendarConnection::query()->where('user_id', $user->id)->firstOrFail();
         $this->assertSame('calendar@example.com', $connection->email);
@@ -91,13 +93,14 @@ class GoogleCalendarControllerTest extends TestCase
             ->assertRedirect();
         $state = session()->get('google_calendar_oauth_state');
         $this->assertIsString($state);
+        $tabId = explode('.', $state, 2)[0];
 
         $this->withSession([
             'google_calendar_oauth_state' => $state,
             'google_calendar_oauth_user_id' => $user->id,
             'google_calendar_oauth_return_route' => 'schedule.index',
         ])->get(route('schedule.google.callback', ['state' => $state, 'error' => 'access_denied']))
-            ->assertRedirect(route('schedule.index'));
+            ->assertRedirect(route('schedule.index', ['tab_id' => $tabId]));
     }
 
     public function test_disconnect_from_settings_revokes_only_the_current_users_connection(): void

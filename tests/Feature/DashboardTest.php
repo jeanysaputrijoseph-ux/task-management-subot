@@ -29,7 +29,7 @@ class DashboardTest extends TestCase
             ->assertSee('calendar_today')
             ->assertSee('dashboard-welcome-card', false)
             ->assertSee('data-action="open-task-form"', false)
-            ->assertSee('Buat Task Baru')
+            ->assertSee('Buat Tugas Baru')
             ->assertSee('data-task-form', false)
             ->assertSee('data-rich-text-editor', false)
             ->assertSeeInOrder([
@@ -47,9 +47,11 @@ class DashboardTest extends TestCase
             ->assertSee('data-task-initial-status', false)
             ->assertDontSee('name="personal"', false)
             ->assertSee('id="branch-filter"', false)
-            ->assertSee('Simpan Task')
-            ->assertSee('<span class="sidebar__profile-copy"><strong>Super Admin</strong><small>Super Admin</small></span>', false)
-            ->assertSee('Belum ada task')
+            ->assertSee('id="division-filter"', false)
+            ->assertSee('<option value="custom"', false)
+            ->assertSee('Simpan Tugas')
+            ->assertSee('<span class="sidebar__profile-copy"><strong>Super Admin</strong><small>Admin Super</small></span>', false)
+            ->assertSee('Belum ada tugas')
             ->assertDontSee('MOCK DATA')
             ->assertSee('Total Tugas')
             ->assertDontSee('topbar__users')
@@ -59,40 +61,91 @@ class DashboardTest extends TestCase
             ->assertSee('alt="Sukarobot Academy"', false)
             ->assertSee('images/sukarobot-academy.png')
             ->assertSeeInOrder([
-                'Dashboard',
-                'Workspace',
+                'Dasbor',
+                'Ruang Kerja',
                 'Manajemen Tugas',
-                'Users Management',
-                'Organization',
-                'Branch Management',
-                'Monitoring',
-                'Reports & Analytics',
-                'Audit Trail',
-                'Preference',
-                'Settings',
+                'Manajemen Pengguna',
+                'Organisasi',
+                'Manajemen Cabang',
+                'Pemantauan',
+                'Laporan & Analitik',
+                'Riwayat Audit',
+                'Preferensi',
+                'Pengaturan',
             ])
             ->assertSee('class="navigation__branch-menu"', false)
             ->assertSee('href="'.route('branches.index').'"', false)
             ->assertDontSee('Division Management')
             ->assertDontSee('Pengaturan belum tersedia')
-            ->assertSee('<title>Dashboard Super Admin - Sukarobot Task Management</title>', false);
+            ->assertSee('<title>Dasbor Admin Super - Sukarobot Task Management</title>', false);
     }
 
     public function test_dashboard_title_matches_the_authenticated_users_role(): void
     {
-        $branchAdmin = User::factory()->create(['role' => 'branch_admin']);
+        $branch = $this->createTestBranch('Jakarta');
+        $branchAdmin = User::factory()->create(['role' => 'branch_admin', 'branch_id' => $branch->id]);
         $this->actingAs($branchAdmin)
             ->get(route('dashboard'))
             ->assertOk()
             ->assertDontSee('id="branch-filter"', false)
-            ->assertSee('<title>Dashboard Cabang - Sukarobot Task Management</title>', false);
+            ->assertSee('id="division-filter"', false)
+            ->assertSee('<option value="custom"', false)
+            ->assertSee('<small>Admin Cabang [Jakarta]</small>', false)
+            ->assertSee('<title>Dasbor Admin Cabang - Sukarobot Task Management</title>', false);
 
-        $staff = User::factory()->create(['role' => 'staff']);
+        $staff = User::factory()->create(['role' => 'staff', 'branch_id' => $branch->id]);
         $this->actingAs($staff)
             ->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('id="branch-filter"', false)
-            ->assertSee('<title>Dashboard Karyawan - Sukarobot Task Management</title>', false);
+            ->assertDontSee('id="branch-filter"', false)
+            ->assertDontSee('id="division-filter"', false)
+            ->assertSee('data-date-range-always-visible="true"', false)
+            ->assertSee('id="custom-range"', false)
+            ->assertDontSee('<option value="custom"', false)
+            ->assertSee('<small>Karyawan [Jakarta]</small>', false)
+            ->assertSee('<title>Dasbor Karyawan - Sukarobot Task Management</title>', false);
+    }
+
+    public function test_dashboard_date_range_overrides_the_selected_period(): void
+    {
+        $this->travelTo('2026-12-04 10:00:00');
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $branch = $this->createTestBranch('Jakarta');
+        $division = $this->createTestDivision($branch, 'Operasional');
+        $rangeTask = Task::query()->create([
+            'title' => 'Task dalam rentang tanggal',
+            'branch_id' => $branch->id,
+            'division_id' => $division->id,
+            'created_by' => $admin->id,
+            'status' => 'todo',
+        ]);
+        $rangeTask->created_at = now()->subDays(2);
+        $rangeTask->save();
+        Task::query()->create([
+            'title' => 'Task hari ini',
+            'branch_id' => $branch->id,
+            'division_id' => $division->id,
+            'created_by' => $admin->id,
+            'status' => 'todo',
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('dashboard', [
+                'period' => 'today',
+                'start' => '2026-12-02',
+                'end' => '2026-12-02',
+            ]))
+            ->assertOk()
+            ->assertViewHas('metrics', fn (array $metrics): bool => $metrics['total'] === 1);
+    }
+
+    public function test_dashboard_requires_both_dates_when_a_date_range_is_applied(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+
+        $this->actingAs($admin)
+            ->get(route('dashboard', ['period' => 'today', 'start' => '2026-12-02']))
+            ->assertInvalid(['end']);
     }
 
     public function test_dashboard_greeting_matches_the_access_time(): void

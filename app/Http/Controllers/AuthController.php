@@ -46,7 +46,7 @@ class AuthController extends Controller
                 ],
             ]);
             throw ValidationException::withMessages([
-                'email' => 'Username/email atau kata sandi tidak sesuai.',
+                'email' => 'Nama pengguna/email atau kata sandi tidak sesuai.',
             ]);
         }
 
@@ -58,7 +58,7 @@ class AuthController extends Controller
             'object_type' => 'authentication',
             'object_id' => Auth::id(),
             'action' => 'auth.login_success',
-            'description' => 'login berhasil',
+            'description' => 'berhasil masuk',
             'result' => 'success',
             'metadata' => ['ip_address' => $request->ip()],
         ]);
@@ -77,7 +77,7 @@ class AuthController extends Controller
                 'object_type' => 'authentication',
                 'object_id' => $user->id,
                 'action' => 'auth.logout',
-                'description' => 'logout dari aplikasi',
+                'description' => 'keluar dari aplikasi',
                 'result' => 'success',
             ]);
         }

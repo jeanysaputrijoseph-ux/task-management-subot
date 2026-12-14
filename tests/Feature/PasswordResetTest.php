@@ -18,7 +18,7 @@ class PasswordResetTest extends TestCase
     {
         $this->get(route('login'))
             ->assertOk()
-            ->assertSee('placeholder="Masukkan Username atau Email"', false)
+            ->assertSee('placeholder="Nama pengguna atau email"', false)
             ->assertSee('placeholder="Masukkan Kata Sandi"', false)
             ->assertSee('button--orange', false)
             ->assertSee('Lupa Kata Sandi?')

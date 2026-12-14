@@ -1,3 +1,4 @@
+import './tab-session.js';
 import './task-management.js';
 import './user-management.js';
 import './branch-management.js';
@@ -8,6 +9,36 @@ const drawer = document.querySelector('#mobile-drawer');
 const drawerBackdrop = document.querySelector('#drawer-backdrop');
 const sidebarCollapseKey = 'sidebar-collapsed';
 const sidebarFlyoutMode = window.matchMedia('(min-width: 1024px) and (max-width: 1240px)');
+const successNoticeTimers = new WeakMap();
+
+function scheduleSuccessNoticeDismissal(notice) {
+    const existingTimer = successNoticeTimers.get(notice);
+    if (existingTimer !== undefined) window.clearTimeout(existingTimer);
+
+    if (notice.hidden || !notice.textContent.trim()) {
+        successNoticeTimers.delete(notice);
+        return;
+    }
+
+    const timer = window.setTimeout(() => {
+        notice.hidden = true;
+        successNoticeTimers.delete(notice);
+    }, 5000);
+
+    successNoticeTimers.set(notice, timer);
+}
+
+document.querySelectorAll('.form-success').forEach((notice) => {
+    const observer = new MutationObserver(() => scheduleSuccessNoticeDismissal(notice));
+    observer.observe(notice, {
+        attributes: true,
+        attributeFilter: ['hidden'],
+        childList: true,
+        characterData: true,
+        subtree: true,
+    });
+    scheduleSuccessNoticeDismissal(notice);
+});
 
 function isSidebarFlyoutMode() {
     return sidebarFlyoutMode.matches
@@ -34,6 +65,28 @@ function positionSidebarFlyout(menu) {
 
     submenu.style.left = `${Math.round(sidebarBounds.right + 8)}px`;
     submenu.style.top = `${Math.round(top)}px`;
+}
+
+function updateDashboardDateRange(form) {
+    const period = form.querySelector('#period-filter');
+    const customRange = form.querySelector('#custom-range');
+
+    if (!customRange) return;
+
+    const isCustomPeriod = period?.value === 'custom';
+    const isAlwaysVisible = form.dataset.dateRangeAlwaysVisible === 'true';
+    const dateInputs = [...customRange.querySelectorAll('input[type="date"]')];
+    const hasDateRange = dateInputs.some((input) => input.value);
+
+    customRange.hidden = !isCustomPeriod && !isAlwaysVisible;
+    dateInputs.forEach((input) => {
+        input.required = isCustomPeriod || (isAlwaysVisible && hasDateRange);
+    });
+}
+
+const dashboardFilterForm = document.querySelector('#dashboard-filters');
+if (dashboardFilterForm) {
+    updateDashboardDateRange(dashboardFilterForm);
 }
 
 document.querySelectorAll('[data-navigation-flyout]').forEach((menu) => {
@@ -239,6 +292,11 @@ document.addEventListener('click', (event) => {
         return;
     }
 
+    if (action === 'open-dialog') {
+        openDialog(target.closest('[data-action="open-dialog"]').dataset.dialog);
+        return;
+    }
+
     if (target?.closest('[data-branch-select]')) {
         const branch = target.closest('[data-branch-select]').dataset.branchSelect;
         const filter = document.querySelector('#branch-filter');
@@ -283,7 +341,7 @@ document.addEventListener('click', (event) => {
         const form = document.querySelector('#dashboard-filters');
         if (!form) return;
 
-        const target = new URL(form.action, window.location.href);
+        const target = new URL(window.tabSessionUrl(form.action), window.location.href);
         rememberFilterScroll(target);
         window.location.assign(target.href);
     }
@@ -301,15 +359,8 @@ document.addEventListener('change', (event) => {
     }
 
     if (target.id === 'period-filter') {
-        const customRange = target.form?.querySelector('#custom-range');
         const isCustomRange = target.value === 'custom';
-
-        if (customRange) {
-            customRange.hidden = !isCustomRange;
-            for (const input of customRange.querySelectorAll('input[type="date"]')) {
-                input.required = isCustomRange;
-            }
-        }
+        if (target.form) updateDashboardDateRange(target.form);
 
         if (!isCustomRange) submitFilters(target.form);
         return;
@@ -327,6 +378,16 @@ document.addEventListener('change', (event) => {
 
     if (target.form?.id === 'dashboard-filters' || target.form?.classList.contains('task-list-filters')) {
         submitFilters(target.form);
+    }
+});
+
+document.addEventListener('input', (event) => {
+    const target = event.target;
+
+    if (target instanceof HTMLInputElement
+        && target.type === 'date'
+        && target.form?.id === 'dashboard-filters') {
+        updateDashboardDateRange(target.form);
     }
 });
 

@@ -315,7 +315,7 @@ if (root && toastContainer) {
             console.error('Notifikasi gagal ditandai sebagai dibaca sebelum navigasi.', error);
         }
 
-        window.location.assign(link.href);
+        window.location.assign(window.tabSessionUrl(link.href));
     }
 
     elements.toggle.addEventListener('click', () => {
@@ -420,7 +420,7 @@ if (root && toastContainer) {
             });
         }
     } else {
-        setError('Notifikasi real-time tidak tersedia. Periksa konfigurasi Reverb.');
+        setError('Notifikasi waktu nyata tidak tersedia. Periksa konfigurasi Reverb.');
     }
 
     loadNotifications();

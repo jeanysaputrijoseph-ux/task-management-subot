@@ -192,7 +192,7 @@ class GoogleCalendarClient
         $tokens = $response->json();
 
         if (! is_array($tokens) || ! is_string($tokens['access_token'] ?? null)) {
-            throw new RuntimeException('Google OAuth returned an invalid token response.');
+            throw new RuntimeException('Respons token Google OAuth tidak valid.');
         }
 
         return $tokens;
@@ -209,7 +209,7 @@ class GoogleCalendarClient
     private function ensureConfigured(): void
     {
         if (! $this->isConfigured()) {
-            throw new RuntimeException('Google Calendar OAuth credentials are not configured.');
+            throw new RuntimeException('Kredensial Google Calendar OAuth belum dikonfigurasi.');
         }
     }
 }

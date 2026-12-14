@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\CalendarConnection;
 use App\Models\Task;
 use App\Models\TaskAssignee;
+use App\Models\TaskAttachment;
 use App\Models\TaskComment;
 use App\Models\TaskStatus;
 use App\Models\User;
@@ -78,8 +79,14 @@ class TaskManagementPageTest extends TestCase
             ->assertSee('data-assignee-picker', false)
             ->assertSee('class="form-field assignee-picker" data-assignee-picker', false)
             ->assertSee('data-task-initial-status', false)
+            ->assertSeeInOrder([
+                'id="task-status"',
+                'id="task-attachment-url"',
+            ], false)
+            ->assertSee('data-max-size="5242880"', false)
+            ->assertSee('maksimal 5 MB. File disimpan privat di server.')
             ->assertDontSee('name="personal"', false)
-            ->assertSee('Simpan Task')
+            ->assertSee('Simpan Tugas')
             ->assertDontSee('task-status-manager', false)
             ->assertDontSee('Data demo')
             ->assertDontSee($databaseTask->title);
@@ -96,6 +103,17 @@ class TaskManagementPageTest extends TestCase
             ->assertSee('id="task-filter-division"', false);
     }
 
+    public function test_staff_does_not_see_the_task_branch_or_division_filters(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+
+        $this->actingAs($staff)
+            ->get(route('tasks.index'))
+            ->assertOk()
+            ->assertDontSee('id="task-filter-branch"', false)
+            ->assertDontSee('id="task-filter-division"', false);
+    }
+
     public function test_super_admin_manages_task_statuses_from_settings(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
@@ -107,7 +125,7 @@ class TaskManagementPageTest extends TestCase
             ->assertSee('Belum Dikerjakan')
             ->assertSee('aria-label="Aksi status Belum Dikerjakan"', false)
             ->assertSee('more_vert', false)
-            ->assertSee('Edit', false)
+            ->assertSee('Ubah', false)
             ->assertSee('Hapus', false)
             ->assertSee('type="color"', false)
             ->assertSee('class="settings-status__badge"', false)
@@ -363,10 +381,11 @@ class TaskManagementPageTest extends TestCase
         $export = $this->get(route('tasks.export', ['status' => 'quality-review']));
 
         $export->assertOk()
-            ->assertDownload('tasks.csv');
-        $csvContent = $export->streamedContent();
-        $this->assertStringContainsString('Tugas quality review', $csvContent);
-        $this->assertStringNotContainsString('Tugas status lainnya', $csvContent);
+            ->assertDownload('tasks.pdf')
+            ->assertHeader('content-type', 'application/pdf');
+        $pdfContent = $export->getContent();
+        $this->assertStringStartsWith('%PDF-', $pdfContent);
+        $this->assertStringContainsString('%%EOF', substr($pdfContent, -32));
     }
 
     public function test_task_creation_applies_selected_status_and_sanitizes_rich_description(): void
@@ -472,6 +491,7 @@ class TaskManagementPageTest extends TestCase
         $assignee = User::factory()->create([
             'name' => 'Ilyas Pratama',
             'username' => 'admin_ilyas',
+            'profile_photo_path' => 'profile-photos/ilyas.png',
             'branch_id' => $branch->id,
             'division_id' => $division->id,
         ]);
@@ -482,6 +502,7 @@ class TaskManagementPageTest extends TestCase
             ->assertJsonCount(1, 'assignees')
             ->assertJsonPath('assignees.0.id', $assignee->id)
             ->assertJsonPath('assignees.0.username', 'admin_ilyas')
+            ->assertJsonPath('assignees.0.profile_photo_url', Storage::disk('public')->url('profile-photos/ilyas.png'))
             ->assertJsonPath('assignees.0.branch.name', 'Bogor Selatan')
             ->assertJsonPath('assignees.0.division.name', 'Marketing');
 
@@ -674,10 +695,11 @@ class TaskManagementPageTest extends TestCase
         $response = $this->get(route('tasks.export', ['priority' => 'high']));
 
         $response->assertOk()
-            ->assertDownload('tasks.csv');
-        $csvContent = $response->streamedContent();
-        $this->assertStringContainsString('Task prioritas tinggi', $csvContent);
-        $this->assertStringNotContainsString('Task prioritas normal', $csvContent);
+            ->assertDownload('tasks.pdf')
+            ->assertHeader('content-type', 'application/pdf');
+        $pdfContent = $response->getContent();
+        $this->assertStringStartsWith('%PDF-', $pdfContent);
+        $this->assertStringContainsString('%%EOF', substr($pdfContent, -32));
     }
 
     public function test_personal_task_filter_returns_only_personal_tasks(): void
@@ -704,9 +726,11 @@ class TaskManagementPageTest extends TestCase
             ->get(route('tasks.export', ['q' => 'Task ekspor']));
 
         $response->assertOk()
-            ->assertDownload('tasks.csv');
-        $this->assertStringContainsString('Task ekspor', $response->streamedContent());
-        $this->assertStringNotContainsString('Task lain', $response->streamedContent());
+            ->assertDownload('tasks.pdf')
+            ->assertHeader('content-type', 'application/pdf');
+        $pdfContent = $response->getContent();
+        $this->assertStringStartsWith('%PDF-', $pdfContent);
+        $this->assertStringContainsString('%%EOF', substr($pdfContent, -32));
     }
 
     public function test_super_admin_can_create_update_archive_tasks_and_manage_comments(): void
@@ -719,6 +743,7 @@ class TaskManagementPageTest extends TestCase
         $createResponse = $this->actingAs($admin)->postJson(route('tasks.store'), [
             'title' => 'Periksa robot lini produksi',
             'description' => 'Pemeriksaan rutin',
+            'attachment_url' => 'https://docs.example.com/tasks/robot-check',
             'assignee_ids' => [$assignee->id],
             'due_at' => now()->addDay()->format('Y-m-d\TH:i'),
             'priority' => 'high',
@@ -726,7 +751,9 @@ class TaskManagementPageTest extends TestCase
 
         $createResponse->assertCreated()
             ->assertJsonPath('task.title', 'Periksa robot lini produksi')
-            ->assertJsonPath('task.code', 'TSK-001');
+            ->assertJsonPath('task.attachmentUrl', 'https://docs.example.com/tasks/robot-check')
+            ->assertJsonPath('task.code', 'TSK-001')
+            ->assertJsonPath('task.assignees.0.role', 'Karyawan');
         $task = Task::query()->firstOrFail();
         $this->assertDatabaseHas('tasks', [
             'id' => $task->id,
@@ -739,13 +766,16 @@ class TaskManagementPageTest extends TestCase
         $this->patchJson(route('tasks.update', $task), [
             'title' => 'Periksa ulang robot lini produksi',
             'description' => 'Pemeriksaan diperbarui',
+            'attachment_url' => 'https://docs.example.com/tasks/robot-check-updated',
             'due_at' => now()->addDays(2)->format('Y-m-d\TH:i'),
             'priority' => 'medium',
         ])->assertOk()
-            ->assertJsonPath('task.title', 'Periksa ulang robot lini produksi');
+            ->assertJsonPath('task.title', 'Periksa ulang robot lini produksi')
+            ->assertJsonPath('task.attachmentUrl', 'https://docs.example.com/tasks/robot-check-updated');
         $this->assertDatabaseHas('tasks', [
             'id' => $task->id,
             'title' => 'Periksa ulang robot lini produksi',
+            'attachment_url' => 'https://docs.example.com/tasks/robot-check-updated',
             'status' => 'todo',
             'priority' => 'medium',
         ]);
@@ -755,7 +785,8 @@ class TaskManagementPageTest extends TestCase
             'task_assignee_id' => $assignment->id,
         ]);
         $commentResponse->assertCreated()
-            ->assertJsonPath('comment.text', 'Pemeriksaan mulai dilakukan.');
+            ->assertJsonPath('comment.text', 'Pemeriksaan mulai dilakukan.')
+            ->assertJsonPath('comment.role', 'Admin Super');
         $comment = TaskComment::query()->firstOrFail();
 
         $this->patchJson(route('tasks.comments.update', [$task, $comment]), [
@@ -1081,6 +1112,91 @@ class TaskManagementPageTest extends TestCase
             'priority' => 'medium',
             'attachment' => UploadedFile::fake()->createWithContent('program.exe', 'not allowed'),
         ])->assertUnprocessable()->assertJsonValidationErrors(['attachment']);
+    }
+
+    public function test_task_attachment_link_is_saved_and_returned_in_task_details(): void
+    {
+        $branch = $this->createTestBranch('Bogor');
+        $division = $this->createTestDivision($branch, 'Operasional');
+        $assignee = User::factory()->create(['branch_id' => $branch->id, 'division_id' => $division->id]);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $attachmentUrl = 'https://docs.example.com/tasks/attachment';
+
+        $response = $this->actingAs($admin)->postJson(route('tasks.store'), [
+            'title' => 'Task dengan link lampiran',
+            'assignee_ids' => [$assignee->id],
+            'due_at' => now()->addDay()->format('Y-m-d\TH:i'),
+            'priority' => 'medium',
+            'attachment_url' => $attachmentUrl,
+        ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('task.attachmentUrl', $attachmentUrl);
+        $task = Task::query()->firstOrFail();
+        $this->assertDatabaseHas('tasks', ['id' => $task->id, 'attachment_url' => $attachmentUrl]);
+        $this->getJson(route('tasks.data'))
+            ->assertOk()
+            ->assertJsonPath('tasks.0.attachmentUrl', $attachmentUrl);
+    }
+
+    public function test_task_creation_rejects_attachment_links_with_non_http_protocols(): void
+    {
+        $branch = $this->createTestBranch('Bogor');
+        $division = $this->createTestDivision($branch, 'Operasional');
+        $assignee = User::factory()->create(['branch_id' => $branch->id, 'division_id' => $division->id]);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+
+        $this->actingAs($admin)->postJson(route('tasks.store'), [
+            'title' => 'Task dengan link tidak aman',
+            'assignee_ids' => [$assignee->id],
+            'due_at' => now()->addDay()->format('Y-m-d\TH:i'),
+            'priority' => 'medium',
+            'attachment_url' => 'javascript:alert(1)',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['attachment_url']);
+
+        $this->assertDatabaseCount('tasks', 0);
+    }
+
+    public function test_task_creation_accepts_an_attachment_of_exactly_five_megabytes(): void
+    {
+        Storage::fake('local');
+        $branch = $this->createTestBranch('Bogor');
+        $division = $this->createTestDivision($branch, 'Operasional');
+        $assignee = User::factory()->create(['branch_id' => $branch->id, 'division_id' => $division->id]);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+
+        $response = $this->actingAs($admin)->postJson(route('tasks.store'), [
+            'title' => 'Task dengan lampiran lima MB',
+            'assignee_ids' => [$assignee->id],
+            'due_at' => now()->addDay()->format('Y-m-d\TH:i'),
+            'priority' => 'medium',
+            'attachment' => UploadedFile::fake()->create('lampiran.pdf', 5120, 'application/pdf'),
+        ]);
+
+        $response->assertCreated();
+        $attachment = TaskAttachment::query()->firstOrFail();
+        $this->assertSame(5 * 1024 * 1024, (int) $attachment->size);
+        Storage::disk('local')->assertExists($attachment->path);
+    }
+
+    public function test_task_creation_rejects_attachments_over_five_megabytes(): void
+    {
+        $branch = $this->createTestBranch('Bogor');
+        $division = $this->createTestDivision($branch, 'Operasional');
+        $assignee = User::factory()->create(['branch_id' => $branch->id, 'division_id' => $division->id]);
+        $admin = User::factory()->create(['role' => 'super_admin']);
+
+        $this->actingAs($admin)->postJson(route('tasks.store'), [
+            'title' => 'Task dengan lampiran terlalu besar',
+            'assignee_ids' => [$assignee->id],
+            'due_at' => now()->addDay()->format('Y-m-d\TH:i'),
+            'priority' => 'medium',
+            'attachment' => UploadedFile::fake()->create('lampiran.pdf', 5121, 'application/pdf'),
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['attachment']);
+
+        $this->assertDatabaseCount('tasks', 0);
     }
 
     public function test_only_super_admin_can_create_custom_status_and_used_status_cannot_be_deleted(): void

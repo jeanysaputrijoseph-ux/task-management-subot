@@ -14,6 +14,6 @@ class ExampleTest extends TestCase
     {
         $response = $this->get('/login');
 
-        $response->assertOk()->assertSee('Masuk ke dashboard');
+        $response->assertOk()->assertSee('Masuk ke Dasbor');
     }
 }

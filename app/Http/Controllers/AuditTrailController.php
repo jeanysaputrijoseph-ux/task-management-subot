@@ -5,11 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\ActivityLog;
 use App\Models\Branch;
 use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AuditTrailController extends Controller
 {
@@ -38,7 +39,7 @@ class AuditTrailController extends Controller
         ]);
     }
 
-    public function export(Request $request): StreamedResponse
+    public function export(Request $request): Response
     {
         $actor = $request->user();
         $this->authorizeAuditTrail($actor);
@@ -55,39 +56,33 @@ class AuditTrailController extends Controller
             'actor_role' => $actor->role,
             'object_type' => 'audit_export',
             'action' => 'audit.exported',
-            'description' => 'mengekspor Audit Trail',
+            'description' => 'mengekspor riwayat audit',
             'result' => 'success',
             'metadata' => ['filters' => array_filter($filters, fn (mixed $value): bool => $value !== null && $value !== '')],
         ]);
 
-        return response()->streamDownload(function () use ($query): void {
-            $output = fopen('php://output', 'wb');
-            if ($output === false) {
-                throw new \RuntimeException('Unable to open the audit trail export stream.');
-            }
+        $logs = $query->get()->map(fn (ActivityLog $log): array => [
+            'created_at' => $log->created_at?->locale('id')->translatedFormat('d M Y H:i:s') ?? 'Tidak tersedia',
+            'user' => $log->user?->name ?? 'Tidak ada pelaku',
+            'role' => $log->actor_role ? __('audit.roles.'.$log->actor_role) : 'Tidak tersedia',
+            'branch' => $log->branch?->name ?? 'Tidak tersedia',
+            'action' => __('audit.actions.'.$log->action),
+            'object' => $log->object_type ? __('audit.objects.'.$log->object_type).' #'.($log->object_id ?? '-') : '—',
+            'description' => $log->description === $log->action
+                ? __('audit.actions.'.$log->action)
+                : $log->description,
+            'result' => __('audit.results.'.$log->result),
+            'old_values' => $this->encodeAuditValues($log->old_values),
+            'new_values' => $this->encodeAuditValues($log->new_values),
+            'metadata' => $this->encodeAuditValues($log->metadata),
+        ]);
 
-            fwrite($output, "\xEF\xBB\xBF");
-            fputcsv($output, ['Waktu', 'Pengguna', 'Role', 'Cabang', 'Aktivitas', 'Objek', 'Deskripsi', 'Hasil', 'Sebelum', 'Sesudah', 'Metadata'], ',', '"', '');
-            $query->chunkById(500, function ($logs) use ($output): void {
-                foreach ($logs as $log) {
-                    $values = [
-                        $log->created_at?->locale('id')->translatedFormat('d M Y H:i:s'),
-                        $log->user?->name ?? 'Tidak ada actor',
-                        $log->actor_role ? str_replace('_', ' ', ucfirst($log->actor_role)) : 'Tidak tersedia',
-                        $log->branch?->name ?? 'Tidak tersedia',
-                        $log->action,
-                        $log->object_type ? $log->object_type.' #'.($log->object_id ?? '-') : '-',
-                        $log->description,
-                        $log->result,
-                        $log->old_values ? json_encode($log->old_values, JSON_UNESCAPED_UNICODE) : '',
-                        $log->new_values ? json_encode($log->new_values, JSON_UNESCAPED_UNICODE) : '',
-                        $log->metadata ? json_encode($log->metadata, JSON_UNESCAPED_UNICODE) : '',
-                    ];
-                    fputcsv($output, array_map($this->safeCsvValue(...), $values), ',', '"', '');
-                }
-            });
-            fclose($output);
-        }, 'audit-trail.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        return Pdf::loadView('pdf.exports.audit-trail', [
+            'reportTitle' => 'Laporan Manajemen Riwayat Audit',
+            'generatedAt' => now()->locale('id')->translatedFormat('d M Y H:i'),
+            'filterSummary' => $this->auditExportFilterSummary($filters, $actor),
+            'logs' => $logs,
+        ])->setPaper('a4', 'landscape')->download('audit-trail.pdf');
     }
 
     private function authorizeAuditTrail(User $actor): void
@@ -204,10 +199,54 @@ class AuditTrailController extends Controller
             : $query;
     }
 
-    private function safeCsvValue(mixed $value): string
+    private function auditExportFilterSummary(array $filters, User $actor): array
     {
-        $value = (string) ($value ?? '');
+        $labels = [
+            'q' => 'Pencarian',
+            'start' => 'Dari',
+            'end' => 'Sampai',
+            'branch' => 'Cabang',
+            'category' => 'Kategori',
+            'object_type' => 'Jenis objek',
+            'user' => 'Pengguna',
+            'role' => 'Peran',
+            'result' => 'Hasil',
+            'sort' => 'Urutan',
+        ];
+        $values = [];
 
-        return preg_match('/^[\s]*[=+\-@]/', $value) === 1 ? "'".$value : $value;
+        foreach ($filters as $key => $value) {
+            if (! isset($labels[$key]) || $value === null || $value === '') {
+                continue;
+            }
+
+            $values[$labels[$key]] = match ($key) {
+                'branch' => $this->visibleBranches($actor)->whereKey($value)->value('name') ?? 'ID '.$value,
+                'category' => [
+                    'auth' => 'Autentikasi',
+                    'user' => 'Pengguna',
+                    'branch' => 'Cabang',
+                    'division' => 'Divisi',
+                    'task' => 'Tugas',
+                    'task_status' => 'Status tugas',
+                    'audit' => 'Audit',
+                ][$value] ?? (string) $value,
+                'object_type' => __('audit.objects.'.$value),
+                'user' => $this->visibleUsers($actor)->whereKey($value)->value('name') ?? 'ID '.$value,
+                'role' => ['super_admin' => 'Admin Super', 'branch_admin' => 'Admin Cabang', 'staff' => 'Karyawan'][$value] ?? (string) $value,
+                'result' => ['success' => 'Berhasil', 'failed' => 'Gagal', 'denied' => 'Ditolak'][$value] ?? (string) $value,
+                'sort' => $value === 'oldest' ? 'Terlama' : 'Terbaru',
+                default => (string) $value,
+            };
+        }
+
+        return $values;
+    }
+
+    private function encodeAuditValues(?array $values): string
+    {
+        return $values === null
+            ? ''
+            : json_encode($values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     }
 }

@@ -163,10 +163,13 @@ function initializeFileUpload(form) {
         const input = upload.querySelector('[data-file-input]');
         const dropzone = upload.querySelector('[data-file-select]');
         const selected = upload.querySelector('[data-file-selected]');
+        const error = upload.querySelector('[data-file-error]');
+        const maxFileSize = Number(input.dataset.maxSize);
         upload.dataset.initialized = 'true';
 
         const renderFile = () => {
             const file = input.files?.[0];
+            const exceedsMaxSize = file && file.size > maxFileSize;
             selected.hidden = !file;
             selected.innerHTML = file ? `
                 <span class="material-symbols-outlined" aria-hidden="true">attach_file</span>
@@ -175,6 +178,10 @@ function initializeFileUpload(form) {
                     <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
             ` : '';
+            if (error) {
+                error.textContent = exceedsMaxSize ? 'Ukuran lampiran maksimal 5 MB.' : '';
+                error.hidden = !exceedsMaxSize;
+            }
         };
 
         dropzone.addEventListener('click', () => input.click());
@@ -220,7 +227,16 @@ function initializeFileUpload(form) {
 }
 
 function initials(name) {
-    return String(name || '?').trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+    return String(name || '?').trim().charAt(0).toUpperCase() || '?';
+}
+
+function assigneeAvatar(option) {
+    const photoUrl = option.dataset.photoUrl;
+    const avatarClass = 'profile-avatar assignee-picker__avatar';
+
+    return photoUrl
+        ? `<img class="${avatarClass} profile-avatar--image" src="${escapeHtml(photoUrl)}" alt="">`
+        : `<span class="${avatarClass}" aria-hidden="true">${escapeHtml(initials(displayName(option)))}</span>`;
 }
 
 function selectedOptions(select) {
@@ -240,7 +256,7 @@ function renderAssigneePicker(picker, { loading = false, message = null } = {}) 
 
     selected.innerHTML = currentSelection.map((option) => `
         <span class="assignee-chip" title="${escapeHtml(option.dataset.username ? `@${option.dataset.username}` : displayName(option))}">
-            <span class="assignee-chip__avatar" aria-hidden="true">${escapeHtml(initials(displayName(option)))}</span>
+            ${assigneeAvatar(option)}
             <span class="assignee-chip__name">${escapeHtml(displayName(option))}</span>
             <button type="button" data-assignee-remove="${escapeHtml(option.value)}" aria-label="Hapus ${escapeHtml(displayName(option))} dari penerima">×</button>
         </span>
@@ -254,10 +270,10 @@ function renderAssigneePicker(picker, { loading = false, message = null } = {}) 
             : matches.length
                 ? matches.map((option) => `
             <button type="button" class="assignee-picker__option" id="${escapeHtml(results.id)}-option-${escapeHtml(option.value)}" role="option" aria-selected="${option.selected}" aria-current="false" data-assignee-option="${escapeHtml(option.value)}">
-                <span class="assignee-chip__avatar" aria-hidden="true">${escapeHtml(initials(displayName(option)))}</span>
+                ${assigneeAvatar(option)}
                 <span class="assignee-picker__identity">
                     <strong>${escapeHtml(displayName(option))}</strong>
-                    <small>${escapeHtml(option.dataset.username ? `@${option.dataset.username}` : 'Username belum diatur')}</small>
+                    <small>${escapeHtml(option.dataset.username ? `@${option.dataset.username}` : 'Nama pengguna belum diatur')}</small>
                     <small>${escapeHtml(option.dataset.branch || 'Tanpa cabang')} · ${escapeHtml(option.dataset.division || 'Tanpa divisi')}</small>
                 </span>
                 <span class="assignee-picker__check" aria-hidden="true">${option.selected ? '✓' : '+'}</span>
@@ -340,6 +356,7 @@ function initializeAssigneePicker(form) {
                 }
                 option.dataset.name = assignee.name;
                 option.dataset.username = assignee.username ?? '';
+                option.dataset.photoUrl = assignee.profile_photo_url ?? '';
                 option.dataset.branch = assignee.branch?.name ?? 'Tanpa cabang';
                 option.dataset.division = assignee.division?.name ?? 'Tanpa divisi';
                 option.dataset.searchResult = 'true';
@@ -418,7 +435,7 @@ function initializeAssigneePicker(form) {
         }
 
         const hasRecipient = selectedOptions(select).length > 0;
-        search.setCustomValidity(hasRecipient ? '' : 'Pilih setidaknya satu penerima task.');
+        search.setCustomValidity(hasRecipient ? '' : 'Pilih setidaknya satu penerima tugas.');
         if (!hasRecipient) {
             event.preventDefault();
             search.reportValidity();

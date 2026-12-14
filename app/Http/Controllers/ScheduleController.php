@@ -68,7 +68,11 @@ class ScheduleController extends Controller
         $monthStart = $now->copy()->startOfMonth()->toDateString();
         $monthEnd = $now->copy()->endOfMonth()->toDateString();
         $eventMetrics = CalendarEvent::query()
-            ->where('branch_id', $branch->id)
+            ->where(function (Builder $events) use ($branch): void {
+                $events->where('branch_id', $branch->id)
+                    ->orWhere('is_all_branches', true)
+                    ->orWhereHas('branches', fn (Builder $branches): Builder => $branches->whereKey($branch->id));
+            })
             ->whereNull('cancelled_at')
             ->selectRaw('COUNT(*) as total')
             ->selectRaw(
@@ -82,7 +86,16 @@ class ScheduleController extends Controller
             ->first();
         $participantCount = DB::table('calendar_event_user as participants')
             ->join('calendar_events as events', 'events.id', '=', 'participants.calendar_event_id')
-            ->where('events.branch_id', $branch->id)
+            ->where(function (QueryBuilder $events) use ($branch): void {
+                $events->where('events.branch_id', $branch->id)
+                    ->orWhere('events.is_all_branches', true)
+                    ->orWhereExists(function ($branches) use ($branch): void {
+                        $branches->selectRaw('1')
+                            ->from('calendar_event_branch')
+                            ->whereColumn('calendar_event_branch.calendar_event_id', 'events.id')
+                            ->where('calendar_event_branch.branch_id', $branch->id);
+                    });
+            })
             ->whereNull('events.cancelled_at')
             ->distinct()
             ->count('participants.user_id');

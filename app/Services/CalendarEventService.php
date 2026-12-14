@@ -20,17 +20,23 @@ class CalendarEventService
     {
         return DB::transaction(function () use ($actor, $attributes, $participantIds): CalendarEvent {
             $participantIds = array_values(array_unique([...$participantIds, (int) $actor->id]));
+            $branchIds = $attributes['branch_ids']
+                ?? (isset($attributes['branch_id'])
+                    ? [(int) $attributes['branch_id']]
+                    : ($actor->branch_id === null ? [] : [(int) $actor->branch_id]));
+            unset($attributes['branch_ids']);
+            $isAllBranches = (bool) ($attributes['is_all_branches'] ?? false);
             $event = CalendarEvent::query()->create([
                 ...$attributes,
                 'visibility' => array_diff($participantIds, [(int) $actor->id]) === [] ? 'private' : 'shared',
                 'created_by' => $actor->id,
                 'owner_id' => $actor->id,
-                'branch_id' => $actor->isSuperAdmin()
-                    ? ($attributes['branch_id'] ?? null)
-                    : $actor->branch_id,
+                'branch_id' => $isAllBranches ? null : ($branchIds[0] ?? $actor->branch_id),
+                'is_all_branches' => $isAllBranches,
                 'source' => 'manual',
                 'timezone' => $attributes['timezone'] ?? config('app.timezone'),
             ]);
+            $event->branches()->sync($branchIds);
             $event->participants()->sync($participantIds);
 
             $this->recordActivity(
@@ -71,10 +77,28 @@ class CalendarEventService
                 $attributes['visibility'] = array_diff($participantIds, [(int) $event->owner_id]) === [] ? 'private' : 'shared';
             }
 
+            $branchIds = null;
+            if (array_key_exists('branch_ids', $attributes)) {
+                $branchIds = array_values(array_unique(array_map('intval', $attributes['branch_ids'])));
+                unset($attributes['branch_ids']);
+            } elseif (array_key_exists('branch_id', $attributes)) {
+                $branchIds = isset($attributes['branch_id']) ? [(int) $attributes['branch_id']] : [];
+            }
+
             if (! $actor->isSuperAdmin()) {
                 unset($attributes['branch_id']);
+                unset($attributes['is_all_branches']);
+                $branchIds = null;
+            } elseif ($branchIds !== null || array_key_exists('is_all_branches', $attributes)) {
+                $attributes['branch_id'] = ! ($attributes['is_all_branches'] ?? false)
+                    ? ($branchIds[0] ?? null)
+                    : null;
             }
             $event->update($attributes);
+
+            if ($branchIds !== null) {
+                $event->branches()->sync($branchIds);
+            }
 
             if ($participantIds !== null) {
                 $event->participants()->sync($participantIds);
@@ -172,7 +196,7 @@ class CalendarEventService
                 'branch_id' => $assignment->branch_id,
                 'source' => 'task',
                 'visibility' => 'shared',
-                'title' => $assignment->task?->title ?? 'Task deadline',
+                'title' => $assignment->task?->title ?? 'Tenggat tugas',
                 'description' => $assignment->task?->description,
                 'is_all_day' => $isAllDay,
                 'starts_at' => $isAllDay ? null : $deadline->copy()->subMinutes(30),
@@ -352,6 +376,11 @@ class CalendarEventService
             'reminder_minutes' => $event->reminder_minutes,
             'visibility' => $event->visibility,
             'branch_id' => $event->branch_id,
+            'branch_ids' => $event->branches()
+                ->pluck('branches.id')
+                ->map(static fn (int|string $id): int => (int) $id)
+                ->all(),
+            'is_all_branches' => $event->is_all_branches,
             'participant_ids' => $event->participants()
                 ->pluck('users.id')
                 ->map(static fn (int|string $id): int => (int) $id)

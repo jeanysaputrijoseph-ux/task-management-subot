@@ -21,14 +21,14 @@ class TaskAssigneeController extends Controller
         $data = $request->validate([
             'deadline_at' => ['bail', 'required', 'date', function (string $attribute, mixed $value, \Closure $fail): void {
                 if (Carbon::parse($value)->lt(now())) {
-                    $fail('Deadline assignment harus berada pada waktu sekarang atau mendatang.');
+                    $fail('Tenggat waktu penugasan harus sekarang atau di masa mendatang.');
                 }
             }],
         ]);
 
         $workflow->updateDeadline($assignment, Carbon::parse($data['deadline_at']), $request->user());
 
-        return back()->with('status', 'Deadline assignment berhasil diperbarui.');
+        return back()->with('status', 'Tenggat waktu penugasan berhasil diperbarui.');
     }
 
     public function reassign(
@@ -44,7 +44,7 @@ class TaskAssigneeController extends Controller
 
         $workflow->reassign($assignment, $replacement, $request->user());
 
-        return back()->with('status', 'Assignment berhasil dialihkan dan riwayat lama tetap tersimpan.');
+        return back()->with('status', 'Penugasan berhasil dialihkan dan riwayat sebelumnya tetap tersimpan.');
     }
 
     public function cancel(
@@ -59,7 +59,7 @@ class TaskAssigneeController extends Controller
 
         $workflow->cancel($assignment, $data['reason'], $request->user());
 
-        return back()->with('status', 'Assignment berhasil dibatalkan.');
+        return back()->with('status', 'Penugasan berhasil dibatalkan.');
     }
 
     private function authorizeAssignmentManagement(Request $request, TaskAssignee $assignment): void

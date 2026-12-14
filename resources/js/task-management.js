@@ -189,7 +189,11 @@ if (root) {
             populateSelect(branchFilter, catalogOptions(state.catalogs.branches, 'id', 'name'), 'Semua Cabang');
             branchFilter.value = selectedBranch === 'all' ? '' : selectedBranch;
         }
-        populateSelect(document.querySelector('#task-filter-division'), catalogOptions(state.catalogs.divisions, 'id', 'name'), 'Semua Divisi');
+        const divisionFilter = document.querySelector('#task-filter-division');
+        if (divisionFilter) {
+            populateSelect(divisionFilter, catalogOptions(state.catalogs.divisions, 'id', 'name'), 'Semua Divisi');
+            divisionFilter.value = selectedDivision === 'all' ? '' : selectedDivision;
+        }
         populateSelect(document.querySelector('#task-filter-assignee'), catalogOptions(state.catalogs.assignees, 'id', 'name'), 'Semua PIC');
         const initialStatusSelect = elements.form.elements.status;
         if (initialStatusSelect) {
@@ -200,7 +204,6 @@ if (root) {
                 ? selectedInitialStatus
                 : state.catalogs.statuses[0]?.slug ?? '';
         }
-        document.querySelector('#task-filter-division').value = selectedDivision === 'all' ? '' : selectedDivision;
         document.querySelector('#task-filter-assignee').value = selectedAssignee === 'all' ? '' : selectedAssignee;
     }
 
@@ -324,12 +327,12 @@ if (root) {
     function renderActionMenu(task) {
         return `
             <details class="task-actions-menu">
-                <summary aria-label="Aksi untuk ${escapeHtml(task.id)}" title="Aksi task">
+                <summary aria-label="Aksi untuk ${escapeHtml(task.id)}" title="Aksi tugas">
                     <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
                 </summary>
                 <div class="task-actions-menu__items">
                     <button type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">Lihat detail</button>
-                    ${canManageTask(task) ? `<button type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}">Edit task</button><button type="button" class="is-danger" data-task-action="delete" data-task-id="${escapeHtml(task.id)}">Hapus task</button>` : ''}
+                    ${canManageTask(task) ? `<button type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}">Ubah tugas</button><button type="button" class="is-danger" data-task-action="delete" data-task-id="${escapeHtml(task.id)}">Hapus tugas</button>` : ''}
                 </div>
             </details>
         `;
@@ -339,7 +342,7 @@ if (root) {
         return `
             <div class="task-row-actions">
                 <button class="button button--slate" type="button" data-task-action="view" data-task-id="${escapeHtml(task.id)}">Lihat detail</button>
-                ${canManageTask(task) ? `<button class="button button--primary-blue" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}">Edit task</button><button class="button button--danger" type="button" data-task-action="delete" data-task-id="${escapeHtml(task.id)}">Hapus task</button>` : ''}
+                ${canManageTask(task) ? `<button class="button button--primary-blue" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}">Ubah tugas</button><button class="button button--danger" type="button" data-task-action="delete" data-task-id="${escapeHtml(task.id)}">Hapus tugas</button>` : ''}
             </div>
         `;
     }
@@ -431,7 +434,7 @@ if (root) {
     function renderPagination(count, pageCount) {
         const start = count === 0 ? 0 : (state.page - 1) * state.pageSize + 1;
         const end = Math.min(state.page * state.pageSize, count);
-        elements.paginationSummary.textContent = `${start}–${end} dari ${count} task`;
+        elements.paginationSummary.textContent = `${start}–${end} dari ${count} tugas`;
         elements.pagination.hidden = false;
 
         const visiblePages = new Set([1, pageCount]);
@@ -483,13 +486,13 @@ if (root) {
         if (state.filters.branch !== 'all') active.push(state.catalogs.branches.find((branch) => String(branch.id) === state.filters.branch)?.name ?? 'Cabang');
         if (state.filters.division !== 'all') active.push(state.catalogs.divisions.find((division) => String(division.id) === state.filters.division)?.name ?? 'Divisi');
         if (state.filters.assignee !== 'all') active.push(state.catalogs.assignees.find((person) => String(person.id) === state.filters.assignee)?.name ?? 'PIC');
-        if (state.filters.personal) active.push('Tugas Personal');
+        if (state.filters.personal) active.push('Tugas Pribadi');
         if (state.filters.deadline !== 'all') active.push(document.querySelector('#task-filter-deadline').selectedOptions[0].textContent);
         if (state.filters.priority !== 'all') active.push(document.querySelector('#task-filter-priority').selectedOptions[0].textContent);
         if (state.filters.start) active.push(`Dari ${state.filters.start}`);
         if (state.filters.end) active.push(`Sampai ${state.filters.end}`);
 
-        elements.activeFilters.textContent = active.length ? active.join(' · ') : 'Semua task';
+        elements.activeFilters.textContent = active.length ? active.join(' · ') : 'Semua tugas';
     }
 
     function render() {
@@ -503,8 +506,8 @@ if (root) {
             elements.empty.innerHTML = hasAnyTasks
                 ? `
                     <span class="material-symbols-outlined" aria-hidden="true">search_off</span>
-                    <strong>Tidak ada task yang cocok.</strong>
-                    <span>Ubah filter atau reset untuk melihat semua task.</span>
+                    <strong>Tidak ada tugas yang cocok.</strong>
+                    <span>Ubah filter atau atur ulang untuk melihat semua tugas.</span>
                 `
                 : `
                     <span class="material-symbols-outlined task-empty__illustration" aria-hidden="true">description</span>
@@ -513,13 +516,13 @@ if (root) {
                     ${canCreateTask ? `
                         <button class="button button--orange task-page__create-button" type="button" data-action="open-task-form">
                             <span class="material-symbols-outlined" aria-hidden="true">add_task</span>
-                            Buat Task Baru
+                            Buat Tugas Baru
                         </button>
                     ` : ''}
                 `;
             elements.empty.classList.toggle('task-empty--first-task', !hasAnyTasks);
         }
-        elements.resultSummary.textContent = `Menampilkan ${state.tasks.length} dari ${state.total} task`;
+        elements.resultSummary.textContent = `Menampilkan ${state.tasks.length} dari ${state.total} tugas`;
         renderPagination(state.total, state.lastPage);
         renderMetrics();
         renderActiveFilters();
@@ -549,7 +552,7 @@ if (root) {
 
     function openTaskForm(task = null) {
         if (task && !canManageTask(task)) {
-            notify('Anda tidak memiliki izin untuk mengubah task ini.', 'error');
+            notify('Anda tidak memiliki izin untuk mengubah tugas ini.', 'error');
             return;
         }
 
@@ -557,8 +560,8 @@ if (root) {
         state.editingTaskId = task?.id ?? null;
         elements.form.reset();
         document.querySelector('#task-form-error').hidden = true;
-        document.querySelector('#task-form-title').textContent = task ? 'Edit Task' : 'Buat Task Baru';
-        document.querySelector('#task-form-submit').textContent = task ? 'Simpan Perubahan' : 'Simpan Task';
+        document.querySelector('#task-form-title').textContent = task ? 'Ubah Tugas' : 'Buat Tugas Baru';
+        document.querySelector('#task-form-submit').textContent = task ? 'Simpan Perubahan' : 'Simpan Tugas';
         const searchInput = elements.form.querySelector('#task-assignee-search');
         if (searchInput) {
             searchInput.value = '';
@@ -576,6 +579,7 @@ if (root) {
         if (task) {
             elements.form.elements.title.value = task.title;
             elements.form.elements.description.value = task.description ?? '';
+            elements.form.elements.attachment_url.value = task.attachmentUrl ?? '';
             syncRichTextEditor(elements.form);
             elements.form.elements.due_at.value = dateTimeInputValue(task.dueAt);
             elements.form.elements.priority.value = task.priority;
@@ -609,8 +613,17 @@ if (root) {
         }
 
         if (!form.elements.title.value.trim()) {
-            error.textContent = 'Judul task wajib diisi.';
+            error.textContent = 'Judul tugas wajib diisi.';
             error.hidden = false;
+            return;
+        }
+
+        const attachment = form.elements.attachment?.files?.[0];
+        const maxAttachmentSize = Number(form.elements.attachment?.dataset.maxSize);
+        if (attachment && attachment.size > maxAttachmentSize) {
+            const attachmentError = form.querySelector('[data-file-error]');
+            attachmentError.textContent = 'Ukuran lampiran maksimal 5 MB.';
+            attachmentError.hidden = false;
             return;
         }
 
@@ -625,6 +638,7 @@ if (root) {
                 ? {
                     title: form.elements.title.value.trim(),
                     description: form.elements.description.value.trim(),
+                    attachment_url: form.elements.attachment_url.value.trim() || null,
                     due_at: form.elements.due_at.value,
                     priority: form.elements.priority.value,
                 }
@@ -655,7 +669,7 @@ if (root) {
                 <div class="task-comment__body">
                     <div class="task-comment__meta"><strong>${escapeHtml(comment.authorName)}</strong><span>${escapeHtml(comment.role)}</span><time datetime="${escapeHtml(comment.createdAt)}">${escapeHtml(formatDate(comment.createdAt, true))}</time></div>
                     <p>${escapeHtml(comment.text)}</p>
-                    ${canEdit ? `<div class="task-comment__actions"><button type="button" data-comment-action="edit" data-comment-id="${escapeHtml(comment.id)}">Edit</button><button type="button" class="is-danger" data-comment-action="delete" data-comment-id="${escapeHtml(comment.id)}">Hapus</button></div>` : ''}
+                    ${canEdit ? `<div class="task-comment__actions"><button type="button" data-comment-action="edit" data-comment-id="${escapeHtml(comment.id)}">Ubah</button><button type="button" class="is-danger" data-comment-action="delete" data-comment-id="${escapeHtml(comment.id)}">Hapus</button></div>` : ''}
                 </div>
             </article>
         `;
@@ -665,10 +679,10 @@ if (root) {
         document.querySelector('#task-detail-code').textContent = task.code;
         document.querySelector('#task-detail-title').textContent = task.title;
         document.querySelector('#task-detail-actions').innerHTML = canManageTask(task) ? `
-            <button class="button button--primary-blue task-detail-header-action" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}" aria-label="Edit task" title="Edit task">
+            <button class="button button--primary-blue task-detail-header-action" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}" aria-label="Ubah tugas" title="Ubah tugas">
                 <span class="material-symbols-outlined" aria-hidden="true">edit</span>
             </button>
-            <button class="button button--danger task-detail-header-action" type="button" data-task-action="delete" data-task-id="${escapeHtml(task.id)}" aria-label="Hapus task" title="Hapus task">
+            <button class="button button--danger task-detail-header-action" type="button" data-task-action="delete" data-task-id="${escapeHtml(task.id)}" aria-label="Hapus tugas" title="Hapus tugas">
                 <span class="material-symbols-outlined" aria-hidden="true">delete</span>
             </button>
         ` : '';
@@ -682,12 +696,12 @@ if (root) {
             const statusControl = `<label class="task-detail-status">Progres<select class="${statusControlClass.trim()}"${statusControlStyle} data-task-status="${escapeHtml(task.id)}" data-assignment-id="${escapeHtml(assignment.id)}"${isAssignmentActive ? '' : ' disabled'}>${statusOptions(assignment.status)}</select></label>`;
             const commentForm = isAssignmentActive ? `
                 <form class="task-comment-form" data-comment-form data-assignment-id="${escapeHtml(assignment.id)}">
-                    <label for="task-comment-input-${escapeHtml(assignment.id)}">${editingComment ? 'Edit komentar' : 'Tulis komentar'}</label>
+                    <label for="task-comment-input-${escapeHtml(assignment.id)}">${editingComment ? 'Ubah komentar' : 'Tulis komentar'}</label>
                     <textarea id="task-comment-input-${escapeHtml(assignment.id)}" name="comment" rows="3" maxlength="1000" required placeholder="Bagikan pembaruan atau catatan…">${escapeHtml(editingComment?.text ?? '')}</textarea>
                     <p class="task-comment-error" data-comment-error role="alert" hidden></p>
                     <div><button class="button button--orange" type="submit">${editingComment ? 'Simpan Komentar' : 'Kirim Komentar'}</button>${editingComment ? '<button class="button button--subtle" type="button" data-comment-action="cancel-edit">Batal</button>' : ''}</div>
                 </form>
-            ` : '<p class="task-comments__empty">Assignment ini sudah dihentikan. Riwayat komentar tetap dapat dilihat.</p>';
+            ` : '<p class="task-comments__empty">Penugasan ini sudah dihentikan. Riwayat komentar tetap dapat dilihat.</p>';
 
             return `
                 <section class="task-assignment" aria-label="Progres ${escapeHtml(assignment.name)}">
@@ -695,7 +709,7 @@ if (root) {
                         <div><strong>${escapeHtml(assignment.name)}</strong><small>${escapeHtml(assignment.branch)} · ${escapeHtml(assignment.division)}</small></div>
                         ${statusControl}
                     </div>
-                    ${isAssignmentActive ? '' : `<p class="task-assignment__lifecycle">${assignment.lifecycleStatus === 'reassigned' ? 'Assignment dialihkan.' : 'Assignment dibatalkan.'}</p>`}
+                    ${isAssignmentActive ? '' : `<p class="task-assignment__lifecycle">${assignment.lifecycleStatus === 'reassigned' ? 'Penugasan dialihkan.' : 'Penugasan dibatalkan.'}</p>`}
                     <div class="task-comments__list">${comments || '<p class="task-comments__empty">Belum ada komentar pada penugasan ini.</p>'}</div>
                     ${commentForm}
                 </section>
@@ -711,6 +725,7 @@ if (root) {
                 <div class="task-detail-main">
                     <section class="task-detail-summary" aria-label="Konten tugas">
                         <div class="task-detail-description${task.description?.trim() ? '' : ' is-empty'}">${task.description?.trim() ? task.description : 'Belum ada deskripsi.'}</div>
+                        ${task.attachmentUrl ? `<a class="button button--primary-blue task-attachment-link" href="${escapeHtml(task.attachmentUrl)}" target="_blank" rel="noopener noreferrer"><span class="material-symbols-outlined" aria-hidden="true">link</span>Buka Link Lampiran</a>` : ''}
                         ${task.attachments.length ? `<div class="task-attachment-list" aria-label="Lampiran">${task.attachments.map((attachment) => `
                             <a href="${escapeHtml(attachment.url)}" class="task-attachment">
                                 <span class="material-symbols-outlined task-attachment__icon" aria-hidden="true">description</span>
@@ -778,9 +793,9 @@ if (root) {
         }
 
         state.pendingDelete = { type, taskId, commentId };
-        document.querySelector('#task-confirm-title').textContent = type === 'task' ? 'Arsipkan task?' : 'Hapus komentar?';
+        document.querySelector('#task-confirm-title').textContent = type === 'task' ? 'Arsipkan tugas?' : 'Hapus komentar?';
         document.querySelector('#task-confirm-message').textContent = type === 'task'
-            ? `Task "${task.title}" akan diarsipkan.`
+            ? `Tugas "${task.title}" akan diarsipkan.`
             : 'Komentar ini akan diarsipkan.';
         document.querySelector('[data-confirm-delete]').textContent = type === 'task' ? 'Ya, Arsipkan' : 'Ya, Hapus';
         if (!elements.confirmDialog.open) {
@@ -938,11 +953,11 @@ if (root) {
         }
     }
 
-    function exportCsv() {
+    function exportPdf() {
         const link = document.createElement('a');
         link.href = `${root.dataset.exportUrl}?${queryParameters(false)}`;
         link.click();
-        notify('Ekspor CSV task telah dimulai.');
+        notify('Ekspor PDF task telah dimulai.');
     }
 
     function resetFilters() {
@@ -967,7 +982,10 @@ if (root) {
         if (branchFilter) {
             branchFilter.value = 'all';
         }
-        document.querySelector('#task-filter-division').value = 'all';
+        const divisionFilter = document.querySelector('#task-filter-division');
+        if (divisionFilter) {
+            divisionFilter.value = 'all';
+        }
         document.querySelector('#task-filter-assignee').value = 'all';
         document.querySelector('#task-filter-deadline').value = 'all';
         document.querySelector('#task-filter-priority').value = 'all';
@@ -1058,7 +1076,7 @@ if (root) {
         }
 
         if (event.target.closest('[data-action="export-tasks"]')) {
-            exportCsv();
+            exportPdf();
         }
     });
 

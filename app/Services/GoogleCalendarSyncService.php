@@ -158,7 +158,7 @@ class GoogleCalendarSyncService
         }
 
         if (! is_string($nextSyncToken ?? null)) {
-            throw new RuntimeException('Google Calendar did not return a sync token.');
+            throw new RuntimeException('Google Calendar tidak mengembalikan token sinkronisasi.');
         }
 
         $connection->update([
@@ -430,7 +430,7 @@ class GoogleCalendarSyncService
             $reminder = $remote['reminders']['overrides'][0]['minutes'] ?? null;
 
             return [
-                'title' => mb_substr((string) ($remote['summary'] ?? 'Google Calendar event'), 0, 255),
+                'title' => mb_substr((string) ($remote['summary'] ?? 'Acara Google Calendar'), 0, 255),
                 'event_type' => $this->eventType($remote),
                 'description' => $remote['description'] ?? null,
                 'meeting_url' => $this->meetingUrl($remote),
@@ -447,7 +447,7 @@ class GoogleCalendarSyncService
         $reminder = $remote['reminders']['overrides'][0]['minutes'] ?? null;
 
         return [
-            'title' => mb_substr((string) ($remote['summary'] ?? 'Google Calendar event'), 0, 255),
+            'title' => mb_substr((string) ($remote['summary'] ?? 'Acara Google Calendar'), 0, 255),
             'event_type' => $this->eventType($remote),
             'description' => $remote['description'] ?? null,
             'meeting_url' => $this->meetingUrl($remote),
@@ -612,7 +612,7 @@ class GoogleCalendarSyncService
         }
 
         if (! filled($connection->refresh_token)) {
-            throw new RuntimeException('Google Calendar connection has expired and cannot be refreshed.');
+            throw new RuntimeException('Koneksi Google Calendar telah kedaluwarsa dan tidak dapat diperbarui.');
         }
 
         $tokens = $this->client->refreshAccessToken($connection->refresh_token);

@@ -18,39 +18,29 @@ class CalendarEventPolicy
             return true;
         }
 
-        if ($calendarEvent->source === 'task') {
-            if ((int) $calendarEvent->branch_id !== (int) $user->branch_id) {
+        if ($user->isBranchAdmin()) {
+            if ($user->branch_id !== null && $calendarEvent->isScheduledForBranch((int) $user->branch_id)) {
+                return true;
+            }
+
+            if ($this->createdOrOwnedBy($user, $calendarEvent)
+                || $this->isTaskAssignee($user, $calendarEvent)) {
+                return true;
+            }
+
+            if ($calendarEvent->visibility !== 'shared') {
                 return false;
             }
 
-            return $user->isBranchAdmin()
-                ? (int) $calendarEvent->taskAssignee?->branch_id === (int) $user->branch_id
-                : $this->isParticipant($user, $calendarEvent);
+            return $this->isParticipant($user, $calendarEvent)
+                || ($user->branch_id !== null
+                    && $this->hasBranchInvolvement($calendarEvent, (int) $user->branch_id));
         }
 
-        if ($calendarEvent->source === 'google'
-            && $this->belongsToSameBranch($user, $calendarEvent)
-            && $this->createdOrOwnedBy($user, $calendarEvent)) {
-            return true;
-        }
-
-        if ($calendarEvent->source !== 'manual') {
-            return false;
-        }
-
-        $isInOwnBranch = $user->branch_id !== null
-            && $calendarEvent->branch_id !== null
-            && (int) $calendarEvent->branch_id === (int) $user->branch_id;
-        if ($user->isBranchAdmin() && $isInOwnBranch) {
-            return true;
-        }
-
-        if ($isInOwnBranch && $this->createdOrOwnedBy($user, $calendarEvent)) {
-            return true;
-        }
-
-        return $calendarEvent->visibility === 'shared'
-            && $this->isParticipant($user, $calendarEvent);
+        return $this->createdOrOwnedBy($user, $calendarEvent)
+            || $this->isTaskAssignee($user, $calendarEvent)
+            || ($calendarEvent->visibility === 'shared'
+                && $this->isParticipant($user, $calendarEvent));
     }
 
     public function create(User $user): bool
@@ -73,8 +63,7 @@ class CalendarEventPolicy
 
         if ($user->isBranchAdmin()) {
             return $user->branch_id !== null
-                && $calendarEvent->branch_id !== null
-                && (int) $calendarEvent->branch_id === (int) $user->branch_id
+                && $calendarEvent->isScheduledForBranch((int) $user->branch_id)
                 && $calendarEvent->source === 'manual';
         }
 
@@ -84,7 +73,7 @@ class CalendarEventPolicy
             && $calendarEvent->branch_id !== null
             && (int) $calendarEvent->created_by === (int) $user->id
             && (int) $calendarEvent->owner_id === (int) $user->id
-            && (int) $calendarEvent->branch_id === (int) $user->branch_id;
+            && $calendarEvent->isScheduledForBranch((int) $user->branch_id);
     }
 
     public function updateFromGoogle(User $user, CalendarEvent $calendarEvent): bool
@@ -113,13 +102,49 @@ class CalendarEventPolicy
             || (int) $event->owner_id === (int) $user->id;
     }
 
-    private function belongsToSameBranch(User $user, CalendarEvent $event): bool
+    private function isTaskAssignee(User $user, CalendarEvent $event): bool
     {
-        if ($user->branch_id === null || $event->branch_id === null) {
-            return $user->branch_id === null && $event->branch_id === null;
+        if ($event->relationLoaded('taskAssignee')) {
+            return (int) $event->taskAssignee?->user_id === (int) $user->id;
         }
 
-        return (int) $user->branch_id === (int) $event->branch_id;
+        return $event->taskAssignee()->where('user_id', $user->id)->exists();
+    }
+
+    private function hasBranchInvolvement(CalendarEvent $event, int $branchId): bool
+    {
+        if ($event->relationLoaded('participants')) {
+            if ($event->participants->contains(
+                fn (User $participant): bool => (int) $participant->branch_id === $branchId,
+            )) {
+                return true;
+            }
+        } elseif ($event->participants()->where('users.branch_id', $branchId)->exists()) {
+            return true;
+        }
+
+        if ($event->relationLoaded('creator')) {
+            if ((int) $event->creator?->branch_id === $branchId) {
+                return true;
+            }
+        } elseif ($event->creator()->where('branch_id', $branchId)->exists()) {
+            return true;
+        }
+
+        if ($event->relationLoaded('owner')) {
+            return (int) $event->owner?->branch_id === $branchId;
+        }
+
+        return $event->owner()->where('branch_id', $branchId)->exists();
+    }
+
+    private function belongsToSameBranch(User $user, CalendarEvent $event): bool
+    {
+        if ($user->branch_id === null) {
+            return $event->branch_id === null && ! $event->is_all_branches;
+        }
+
+        return $event->isScheduledForBranch((int) $user->branch_id);
     }
 
     private function isParticipant(User $user, CalendarEvent $event): bool

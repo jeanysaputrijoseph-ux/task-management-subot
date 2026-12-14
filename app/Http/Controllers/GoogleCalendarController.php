@@ -12,7 +12,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use RuntimeException;
 
 class GoogleCalendarController extends Controller
@@ -26,7 +25,10 @@ class GoogleCalendarController extends Controller
                 ->withErrors(['google_calendar' => 'Google Calendar belum dikonfigurasi untuk aplikasi ini.']);
         }
 
-        $state = Str::random(64);
+        $tabId = $request->attributes->get('tab_session_id');
+        abort_unless(is_string($tabId), 400);
+
+        $state = $tabId.'.'.bin2hex(random_bytes(32));
         $request->session()->put([
             'google_calendar_oauth_state' => $state,
             'google_calendar_oauth_user_id' => $request->user()->id,
@@ -69,7 +71,7 @@ class GoogleCalendarController extends Controller
             if (! is_string($profile['sub'] ?? null)
                 || ! is_string($profile['email'] ?? null)
                 || ($profile['email_verified'] ?? false) !== true) {
-                throw new RuntimeException('Google did not return a verified account identity.');
+                throw new RuntimeException('Google tidak mengembalikan identitas akun yang terverifikasi.');
             }
         } catch (ConnectionException|RequestException|RuntimeException $exception) {
             Log::warning('Google Calendar account authorization failed.', [

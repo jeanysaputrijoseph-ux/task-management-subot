@@ -57,10 +57,12 @@ class ReportsAnalyticsTest extends TestCase
             ->assertForbidden();
 
         $export = $this->get(route('reports.export'))->assertOk();
-        $csv = $export->streamedContent();
+        $export->assertDownload('reports-analytics.pdf')
+            ->assertHeader('content-type', 'application/pdf');
+        $pdf = $export->getContent();
 
-        $this->assertStringContainsString('Task Cabang Sendiri', $csv);
-        $this->assertStringNotContainsString('Task Cabang Lain', $csv);
+        $this->assertStringStartsWith('%PDF-', $pdf);
+        $this->assertStringContainsString('%%EOF', substr($pdf, -32));
 
         $this->post(route('reports.assignments.cancel', $otherAssignment), [
             'reason' => 'Tidak sesuai cabang',

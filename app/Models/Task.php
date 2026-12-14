@@ -20,6 +20,7 @@ class Task extends Model
     protected $fillable = [
         'title',
         'description',
+        'attachment_url',
         'branch_id',
         'division_id',
         'assignee_id',

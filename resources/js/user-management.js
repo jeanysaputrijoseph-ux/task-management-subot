@@ -71,7 +71,7 @@ if (root) {
             });
 
             if (!response.ok) {
-                throw new Error(`User detail request failed with status ${response.status}.`);
+                throw new Error(`Permintaan detail pengguna gagal (HTTP ${response.status}).`);
             }
 
             const responseDocument = new DOMParser().parseFromString(await response.text(), 'text/html');
@@ -80,7 +80,7 @@ if (root) {
             const detailCard = detailShell?.querySelector('.users-details-card');
 
             if (!detailHeader || !detailCard) {
-                throw new Error('The user detail response did not contain the expected detail content.');
+                throw new Error('Detail pengguna tidak dapat ditampilkan.');
             }
 
             const header = detailHeader.cloneNode(true);
@@ -147,7 +147,7 @@ if (root) {
                 });
 
                 if (!response.ok) {
-                    throw new Error(`User filter request failed with status ${response.status}.`);
+                    throw new Error(`Permintaan filter pengguna gagal (HTTP ${response.status}).`);
                 }
 
                 const responseDocument = new DOMParser().parseFromString(await response.text(), 'text/html');
@@ -157,7 +157,7 @@ if (root) {
                 const currentSummary = root.querySelector('.users-filter-panel .task-filter-summary');
 
                 if (!nextResults || !nextSummary || !currentResults || !currentSummary) {
-                    throw new Error('The user filter response did not contain the expected results.');
+                    throw new Error('Hasil filter pengguna tidak dapat ditampilkan.');
                 }
 
                 currentResults.replaceWith(nextResults);

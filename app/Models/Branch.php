@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Branch extends Model
@@ -51,5 +52,10 @@ class Branch extends Model
     public function taskAssignments(): HasMany
     {
         return $this->hasMany(TaskAssignee::class);
+    }
+
+    public function calendarEvents(): BelongsToMany
+    {
+        return $this->belongsToMany(CalendarEvent::class, 'calendar_event_branch');
     }
 }

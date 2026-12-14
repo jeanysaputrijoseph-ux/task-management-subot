@@ -43,6 +43,16 @@ class UserController extends Controller
     public function store(Request $request): RedirectResponse
     {
         Gate::authorize('create', User::class);
+        $returnBranch = null;
+
+        if ($request->has('return_branch_id')) {
+            $returnBranchData = $request->validate([
+                'return_branch_id' => ['required', 'integer', Rule::exists('branches', 'id')],
+            ]);
+            $returnBranch = Branch::query()->findOrFail((int) $returnBranchData['return_branch_id']);
+            Gate::authorize('view', $returnBranch);
+        }
+
         $data = $this->validatedUserData($request, $request->user());
 
         DB::transaction(function () use ($data, $request): void {
@@ -58,6 +68,13 @@ class UserController extends Controller
                 ['name' => $user->name, 'role' => $user->role, 'branch_id' => $user->branch_id, 'division_id' => $user->division_id],
             );
         });
+
+        if ($returnBranch !== null) {
+            return redirect()->route('branches.show', [
+                'branch' => $returnBranch,
+                'tab' => 'members',
+            ])->with('status', 'Pengguna berhasil ditambahkan.');
+        }
 
         return redirect()->route('users.index')->with('status', 'Pengguna berhasil ditambahkan.');
     }
@@ -236,7 +253,7 @@ class UserController extends Controller
             ->when($actor->isBranchAdmin(), fn (Builder $query): Builder => $query->where('branch_id', $actor->branch_id));
         $divisionOptions = $divisionOptionsQuery->orderBy('name')->orderBy('id')->get();
         $roleOptions = $actor->isSuperAdmin()
-            ? ['super_admin' => 'Super Admin', 'branch_admin' => 'Admin Cabang', 'staff' => 'Karyawan']
+            ? ['super_admin' => 'Admin Super', 'branch_admin' => 'Admin Cabang', 'staff' => 'Karyawan']
             : ['staff' => 'Karyawan'];
 
         return view('users.index', [
@@ -361,7 +378,7 @@ class UserController extends Controller
 
         if ($activeSuperAdmins->count() <= 1) {
             throw ValidationException::withMessages([
-                'account' => 'Akun Super Admin aktif terakhir tidak dapat dinonaktifkan atau dihapus.',
+                'account' => 'Akun Admin Super aktif terakhir tidak dapat dinonaktifkan atau dihapus.',
             ]);
         }
     }

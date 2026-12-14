@@ -10,6 +10,7 @@ use App\Observers\TaskAssigneeCalendarObserver;
 use App\Observers\TaskCalendarObserver;
 use App\Policies\CalendarEventPolicy;
 use Illuminate\Contracts\View\View as ViewContract;
+use Illuminate\Foundation\DevCommands;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -29,6 +30,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if ($this->app->runningInConsole()) {
+            DevCommands::register('php -d upload_max_filesize=5M -d post_max_size=8M artisan serve', 'server');
+        }
+
         Gate::policy(CalendarEvent::class, CalendarEventPolicy::class);
         Task::observe(TaskCalendarObserver::class);
         TaskAssignee::observe(TaskAssigneeCalendarObserver::class);

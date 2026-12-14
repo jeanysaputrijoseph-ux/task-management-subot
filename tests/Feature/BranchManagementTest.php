@@ -47,7 +47,36 @@ class BranchManagementTest extends TestCase
             'action' => 'branch.created',
         ]);
 
-        $this->put(route('branches.update', $branch), [
+        $dashboardFilters = [
+            'q' => 'Jakarta',
+            'status' => 'active',
+            'sort' => 'code',
+            'direction' => 'desc',
+            'per_page' => 20,
+            'page' => 1,
+        ];
+        $this->actingAs($admin)->get(route('branches.index', $dashboardFilters))
+            ->assertOk()
+            ->assertSee('<a class="button button--slate" href="'.route('branches.show', $branch).'" aria-label="Detail cabang Jakarta Selatan">Detail</a>', false)
+            ->assertSee('href="'.route('branches.edit', ['branch' => $branch] + $dashboardFilters + ['return_to_dashboard' => 1]).'"', false)
+            ->assertDontSee('data-action="view-branch-details"', false)
+            ->assertSee('data-branch-status-confirm', false)
+            ->assertSee('id="branch-status-confirm-dialog"', false);
+
+        $this->get(route('branches.edit', ['branch' => $branch] + $dashboardFilters))
+            ->assertRedirect(route('branches.show', ['branch' => $branch] + $dashboardFilters + ['edit' => '1']));
+
+        $this->get(route('branches.show', ['branch' => $branch] + $dashboardFilters + [
+            'edit' => '1',
+            'return_to_dashboard' => '1',
+        ]))
+            ->assertOk()
+            ->assertSee('id="edit-branch-dialog"', false)
+            ->assertSee('data-open-on-load="true"', false)
+            ->assertSee(route('branches.update', $branch), false)
+            ->assertSee('href="'.route('branches.index', $dashboardFilters).'"', false);
+
+        $this->put(route('branches.update', ['branch' => $branch] + $dashboardFilters), [
             'name' => 'Jakarta Selatan Baru',
             'code' => 'JKT-SEL-2',
             'address' => 'Jl. Merdeka 12',
@@ -55,7 +84,7 @@ class BranchManagementTest extends TestCase
             'email' => 'jakarta-baru@example.test',
             'description' => 'Cabang diperbarui.',
             'is_active' => '1',
-        ])->assertRedirect(route('branches.show', $branch));
+        ])->assertRedirect(route('branches.index', $dashboardFilters));
         $this->assertDatabaseHas('branches', [
             'id' => $branch->id,
             'name' => 'Jakarta Selatan Baru',
@@ -88,7 +117,7 @@ class BranchManagementTest extends TestCase
 
         $response = $this->actingAs($admin)->get(route('branches.index'));
         $response->assertOk();
-        $response->assertSee('class="navigation__branch-heading">Branch Management</strong>', false);
+        $response->assertSee('class="navigation__branch-heading">Manajemen Cabang</strong>', false);
         $this->assertSame(
             1,
             preg_match('/<details class="navigation__branch-menu".*?<\/details>/s', $response->getContent(), $matches),
@@ -177,16 +206,16 @@ class BranchManagementTest extends TestCase
         $response = $this->actingAs($branchAdmin)->get(route('branches.index'));
 
         $response->assertOk()
-            ->assertSee('Organization')
+            ->assertSee('Organisasi')
             ->assertSee('<span class="navigation__text">Cabang '.$ownBranch->name.'</span>', false)
-            ->assertSee('Dashboard Cabang')
+            ->assertSee('Dasbor Cabang')
             ->assertSee($ownBranch->name)
             ->assertDontSee($otherBranch->name)
             ->assertSee('href="'.route('branches.show', $ownBranch).'"', false)
             ->assertDontSee('href="'.route('branches.show', $otherBranch).'"', false)
             ->assertDontSee('navigation__branch-menu', false)
             ->assertDontSee('navigation__branch-submenu', false)
-            ->assertDontSee('navigation__branch-heading">Branch Management', false)
+            ->assertDontSee('navigation__branch-heading">Manajemen Cabang', false)
             ->assertDontSee('Tambah Cabang')
             ->assertViewHas('metrics', fn (array $metrics): bool => $metrics === [
                 'total' => 1,
@@ -214,7 +243,9 @@ class BranchManagementTest extends TestCase
 
         $this->actingAs($branchAdmin)
             ->get(route('branches.show', $ownBranch))
-            ->assertOk();
+            ->assertOk()
+            ->assertSee('data-branch-status-confirm', false)
+            ->assertSee('id="branch-status-confirm-dialog"', false);
 
         $this->get(route('branches.show', $otherBranch))
             ->assertForbidden();
@@ -226,7 +257,7 @@ class BranchManagementTest extends TestCase
             'name' => 'Bandung Utama',
             'code' => $ownBranch->code,
             'address' => 'Jalan Utama',
-        ])->assertRedirect(route('branches.show', $ownBranch));
+        ])->assertRedirect(route('branches.index'));
 
         $this->assertDatabaseHas('branches', [
             'id' => $ownBranch->id,
@@ -530,7 +561,7 @@ class BranchManagementTest extends TestCase
         $this->get(route('branches.show', $branch))
             ->assertOk()
             ->assertSee('Informasi Cabang')
-            ->assertSee('Ringkasan Task');
+            ->assertSee('Ringkasan Tugas');
 
         $this->get(route('branches.show', ['branch' => $branch, 'tab' => 'members']))
             ->assertOk()

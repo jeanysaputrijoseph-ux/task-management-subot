@@ -13,29 +13,29 @@
     $currentBranchId = $currentBranch instanceof \App\Models\Branch ? $currentBranch->id : null;
     $groups = [
         [
-            'label' => 'Workspace',
+            'label' => 'Ruang Kerja',
             'items' => [
                 ['label' => 'Manajemen Tugas', 'icon' => 'assignment', 'href' => route('tasks.index'), 'active' => $isTaskManagementPage],
                 ['label' => 'Jadwal', 'icon' => 'calendar_month', 'href' => route('schedule.index'), 'active' => $isSchedulePage],
             ],
         ],
         [
-            'label' => 'Organization',
+            'label' => 'Organisasi',
             'items' => [
-                ['label' => 'Branch Management', 'icon' => 'store', 'active' => $isBranchManagementPage],
+                ['label' => 'Manajemen Cabang', 'icon' => 'store', 'active' => $isBranchManagementPage],
             ],
         ],
         [
-            'label' => 'Monitoring',
+            'label' => 'Pemantauan',
             'items' => [
-                ['label' => 'Reports & Analytics', 'icon' => 'insights', 'href' => route('reports.index'), 'active' => $isReportsPage],
-                ['label' => 'Audit Trail', 'icon' => 'history', 'href' => route('audit-trail.index'), 'active' => $isAuditTrailPage],
+                ['label' => 'Laporan & Analitik', 'icon' => 'insights', 'href' => route('reports.index'), 'active' => $isReportsPage],
+                ['label' => 'Riwayat Audit', 'icon' => 'history', 'href' => route('audit-trail.index'), 'active' => $isAuditTrailPage],
             ],
         ],
         [
-            'label' => 'Preference',
+            'label' => 'Preferensi',
             'items' => [
-                ['label' => 'Settings', 'icon' => 'settings', 'href' => route('settings.index'), 'active' => $isSettingsPage],
+                ['label' => 'Pengaturan', 'icon' => 'settings', 'href' => route('settings.index'), 'active' => $isSettingsPage],
             ],
         ],
     ];
@@ -55,13 +55,13 @@
     if (! auth()->user()->isSuperAdmin() && ! auth()->user()->isBranchAdmin()) {
         $groups[2]['items'] = array_values(array_filter(
             $groups[2]['items'],
-            fn (array $item): bool => ! in_array($item['label'], ['Reports & Analytics', 'Audit Trail'], true),
+            fn (array $item): bool => ! in_array($item['label'], ['Laporan & Analitik', 'Riwayat Audit'], true),
         ));
     }
 
     if (auth()->user()->can('viewAny', \App\Models\User::class)) {
         $groups[0]['items'][] = [
-            'label' => 'Users Management',
+            'label' => 'Manajemen Pengguna',
             'icon' => 'group',
             'href' => route('users.index'),
             'active' => $isUserManagementPage,
@@ -77,13 +77,13 @@
 <nav class="navigation navigation--{{ $variant }}" aria-label="Navigasi utama">
     <a href="{{ $isDashboardPage ? '#dashboard' : route('dashboard') }}" @class(['navigation__link', 'is-active' => $isDashboardPage]) @if ($isDashboardPage) aria-current="page" @endif>
         <span class="material-symbols-outlined" aria-hidden="true">dashboard</span>
-        <span class="navigation__text">Dashboard</span>
+        <span class="navigation__text">Dasbor</span>
     </a>
     @foreach ($groups as $group)
         <div class="navigation__group">
             <p class="navigation__label">{{ $group['label'] }}</p>
             @foreach ($group['items'] as $item)
-                @if ($item['label'] === 'Branch Management')
+                @if ($item['label'] === 'Manajemen Cabang')
                     <details class="navigation__branch-menu" data-navigation-flyout @if ($isBranchManagementPage) open @endif>
                         <summary class="navigation__link navigation__branch-toggle {{ $isBranchManagementPage ? 'is-active' : '' }}" @if ($isBranchManagementPage) aria-current="location" @endif>
                             <span class="material-symbols-outlined" aria-hidden="true">{{ $item['icon'] }}</span>
@@ -91,10 +91,10 @@
                             <span class="material-symbols-outlined navigation__branch-chevron" aria-hidden="true">expand_more</span>
                         </summary>
                         <div class="navigation__branch-submenu">
-                            <strong class="navigation__branch-heading">Branch Management</strong>
+                            <strong class="navigation__branch-heading">Manajemen Cabang</strong>
                             <a class="navigation__branch-link {{ request()->routeIs('branches.index') ? 'is-active' : '' }}" href="{{ route('branches.index') }}" @if (request()->routeIs('branches.index')) aria-current="page" @endif>
                                 <span class="material-symbols-outlined" aria-hidden="true">dashboard</span>
-                                <span>Dashboard</span>
+                                <span>Dasbor</span>
                             </a>
                             @foreach ($branches as $branch)
                                 <a class="navigation__branch-link {{ (int) $currentBranchId === (int) $branch->id ? 'is-active' : '' }}" href="{{ route('branches.show', $branch) }}" @if ((int) $currentBranchId === (int) $branch->id) aria-current="page" @endif>

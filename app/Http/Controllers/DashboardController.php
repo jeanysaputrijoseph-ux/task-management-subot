@@ -22,12 +22,15 @@ class DashboardController extends Controller
         $user = $request->user();
         $filters = $request->validate([
             'period' => ['nullable', Rule::in(['today', '7days', 'month', 'custom'])],
-            'start' => ['nullable', 'date', 'required_if:period,custom'],
-            'end' => ['nullable', 'date', 'after_or_equal:start', 'required_if:period,custom'],
+            'start' => ['nullable', 'date', 'required_if:period,custom', 'required_with:end'],
+            'end' => ['nullable', 'date', 'after_or_equal:start', 'required_if:period,custom', 'required_with:start'],
             'branch' => ['nullable', 'integer', 'exists:branches,id'],
             'division' => ['nullable', 'integer', 'exists:divisions,id'],
         ]);
         $filters['period'] ??= '7days';
+        if ($user->role === 'staff' && $filters['period'] === 'custom') {
+            $filters['period'] = '7days';
+        }
 
         $tasks = $this->applyAccessScope($this->applyFilters(Task::query(), $filters), $user);
         $now = now();
@@ -142,15 +145,18 @@ class DashboardController extends Controller
     {
         $now = now();
 
-        match ($filters['period']) {
-            'today' => $query->whereBetween('created_at', [$now->copy()->startOfDay(), $now->copy()->endOfDay()]),
-            'month' => $query->whereBetween('created_at', [$now->copy()->startOfMonth(), $now->copy()->endOfMonth()]),
-            'custom' => $query->whereBetween('created_at', [
+        if (isset($filters['start'], $filters['end'])) {
+            $query->whereBetween('created_at', [
                 Carbon::parse($filters['start'])->startOfDay(),
                 Carbon::parse($filters['end'])->endOfDay(),
-            ]),
-            default => $query->where('created_at', '>=', $now->copy()->subDays(6)->startOfDay()),
-        };
+            ]);
+        } else {
+            match ($filters['period']) {
+                'today' => $query->whereBetween('created_at', [$now->copy()->startOfDay(), $now->copy()->endOfDay()]),
+                'month' => $query->whereBetween('created_at', [$now->copy()->startOfMonth(), $now->copy()->endOfMonth()]),
+                default => $query->where('created_at', '>=', $now->copy()->subDays(6)->startOfDay()),
+            };
+        }
 
         if (isset($filters['branch'])) {
             $query->whereHas('assignees', fn (Builder $assignees) => $assignees->where('branch_id', $filters['branch']));

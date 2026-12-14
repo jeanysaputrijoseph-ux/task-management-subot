@@ -3,6 +3,20 @@
 @section('title', $branch->name)
 
 @section('content')
+    @php
+        $branchDashboardQuery = request()->only(['q', 'status', 'sort', 'direction', 'per_page', 'page']);
+        $returnToDashboard = request()->boolean('return_to_dashboard');
+        $branchEditQueryParameters = array_merge(
+            array_filter($filters, fn (mixed $value): bool => $value !== '' && $value !== null),
+            $branchDashboardQuery,
+            ['edit' => '1'],
+        );
+        if ($returnToDashboard) {
+            $branchEditQueryParameters['return_to_dashboard'] = '1';
+        }
+        $shouldOpenBranchEditDialog = request()->boolean('edit') || old('branch_form') !== null;
+        $shouldOpenUserForm = old('user_form') !== null;
+    @endphp
     <div class="dashboard-content branches-page branch-detail-page">
         @if (session('status'))
             <p class="users-feedback" role="status">{{ session('status') }}</p>
@@ -30,7 +44,7 @@
                     <span class="material-symbols-outlined" aria-hidden="true">edit</span>
                     <span>Ubah Cabang</span>
                 </button>
-                <form method="POST" action="{{ route('branches.status', $branch) }}" data-confirm-message="{{ $branch->is_active ? 'Nonaktifkan cabang ini? Anggota dan riwayat task tetap tersimpan.' : 'Aktifkan kembali cabang ini?' }}">
+                <form method="POST" action="{{ route('branches.status', $branch) }}" data-branch-status-confirm data-branch-name="{{ $branch->name }}" data-next-status="{{ $branch->is_active ? 'inactive' : 'active' }}">
                     @csrf
                     @method('PATCH')
                     <button class="button {{ $branch->is_active ? 'button--amber' : 'button--teal' }}" type="submit">{{ $branch->is_active ? 'Nonaktifkan' : 'Aktifkan' }}</button>
@@ -60,14 +74,14 @@
                 <span class="metric-card__detail">Divisi terdaftar pada cabang</span>
             </article>
             <article class="metric-card metric-card--orange">
-                <span class="metric-card__top"><span>Total Task</span><span class="material-symbols-outlined metric-card__icon" aria-hidden="true">task_alt</span></span>
+                <span class="metric-card__top"><span>Total Tugas</span><span class="material-symbols-outlined metric-card__icon" aria-hidden="true">task_alt</span></span>
                 <span class="metric-card__value">{{ number_format($taskStats['total']) }}</span>
-                <span class="metric-card__detail">Task yang memiliki penugasan di cabang</span>
+                <span class="metric-card__detail">Tugas yang memiliki penugasan di cabang</span>
             </article>
             <article class="metric-card metric-card--blue">
                 <span class="metric-card__top"><span>Sedang Dikerjakan</span><span class="material-symbols-outlined metric-card__icon" aria-hidden="true">autorenew</span></span>
                 <span class="metric-card__value">{{ number_format($taskStats['in_progress']) }}</span>
-                <span class="metric-card__detail">Tugas yang belum melewati deadline</span>
+                <span class="metric-card__detail">Tugas yang belum melewati tenggat waktu</span>
             </article>
             <article class="metric-card">
                 <span class="metric-card__top"><span>Tugas Selesai</span><span class="material-symbols-outlined metric-card__icon" aria-hidden="true">task_alt</span></span>
@@ -77,7 +91,7 @@
             <article class="metric-card metric-card--orange">
                 <span class="metric-card__top"><span>Tugas Terlambat</span><span class="material-symbols-outlined metric-card__icon" aria-hidden="true">warning</span></span>
                 <span class="metric-card__value">{{ number_format($taskStats['overdue']) }}</span>
-                <span class="metric-card__detail">Belum selesai dan melewati deadline</span>
+                <span class="metric-card__detail">Belum selesai dan melewati tenggat waktu</span>
             </article>
         </section>
 
@@ -129,7 +143,7 @@
                 <section class="card branch-detail-card" aria-labelledby="branch-task-heading">
                     <div class="branch-section-heading">
                         <div>
-                            <h2 id="branch-task-heading">Ringkasan Task</h2>
+                            <h2 id="branch-task-heading">Ringkasan Tugas</h2>
                             <p>Status penugasan yang tercatat pada cabang ini.</p>
                         </div>
                     </div>
@@ -171,18 +185,24 @@
                     <div>
                         <h2 id="branch-members-heading">Anggota Cabang</h2>
                         <p>Daftar administrator dan karyawan yang terhubung ke cabang ini.</p>
-                        <p class="branch-user-management-note">Untuk menambah, mengubah, atau menonaktifkan pengguna, kelola melalui tombol Manajemen Pengguna.</p>
+                        <p class="branch-user-management-note">Untuk mengubah atau menonaktifkan pengguna, buka halaman Manajemen Pengguna.</p>
                     </div>
-                    <a class="button button--primary-blue" href="{{ route('users.index', ['branch' => $branch->id]) }}" title="Kelola pengguna cabang di halaman Manajemen Pengguna">
-                        <span class="material-symbols-outlined" aria-hidden="true">manage_accounts</span>
-                        <span>Manajemen Pengguna</span>
-                    </a>
+                    @if ($branch->is_active)
+                        @can('create', \App\Models\User::class)
+                            <div data-user-management data-open-form="{{ $shouldOpenUserForm ? 'true' : 'false' }}">
+                                <button class="button button--orange" type="button" data-action="open-user-form">
+                                    <span class="material-symbols-outlined" aria-hidden="true">person_add</span>
+                                    <span>Tambah Pengguna</span>
+                                </button>
+                            </div>
+                        @endcan
+                    @endif
                 </div>
                 <form class="branch-inline-filters" method="GET" action="{{ route('branches.show', $branch) }}">
                     <input type="hidden" name="tab" value="members">
                     <label class="task-search">
                         <span class="material-symbols-outlined" aria-hidden="true">search</span>
-                        <input type="search" name="member_q" value="{{ $filters['member_q'] }}" placeholder="Cari nama, username, atau email" aria-label="Cari anggota">
+                        <input type="search" name="member_q" value="{{ $filters['member_q'] }}" placeholder="Cari nama, nama pengguna, atau email" aria-label="Cari anggota">
                     </label>
                     <label class="task-filter-field">
                         <span class="task-filter-label">Peran</span>
@@ -221,12 +241,12 @@
                     </label>
                     <div class="users-filter-actions">
                         <button class="button button--orange" type="submit">Terapkan</button>
-                        <a class="reset-button task-reset-button" href="{{ route('branches.show', ['branch' => $branch, 'tab' => 'members']) }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Reset Filter</a>
+                        <a class="reset-button task-reset-button" href="{{ route('branches.show', ['branch' => $branch, 'tab' => 'members']) }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Atur Ulang Filter</a>
                     </div>
                 </form>
                 <div class="task-table-wrap branches-table-wrap">
                     <table class="task-table branch-members-table">
-                        <thead><tr><th scope="col">Anggota</th><th scope="col">Username</th><th scope="col">Peran</th><th scope="col">Divisi</th><th scope="col">Status Akun</th></tr></thead>
+                        <thead><tr><th scope="col">Anggota</th><th scope="col">Nama Pengguna</th><th scope="col">Peran</th><th scope="col">Divisi</th><th scope="col">Status Akun</th></tr></thead>
                         <tbody>
                             @forelse ($members as $member)
                                 <tr>
@@ -302,7 +322,7 @@
                             <option value="inactive" @selected($filters['division_status'] === 'inactive')>Nonaktif</option>
                         </select>
                     </label>
-                    <div class="users-filter-actions"><button class="button button--orange" type="submit">Terapkan</button><a class="reset-button task-reset-button" href="{{ route('branches.show', ['branch' => $branch, 'tab' => 'divisions']) }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Reset Filter</a></div>
+                    <div class="users-filter-actions"><button class="button button--orange" type="submit">Terapkan</button><a class="reset-button task-reset-button" href="{{ route('branches.show', ['branch' => $branch, 'tab' => 'divisions']) }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Atur Ulang Filter</a></div>
                 </form>
                 <div class="task-table-wrap branches-table-wrap">
                     <table class="task-table branch-divisions-table">
@@ -418,13 +438,13 @@
                         </select>
                     </label>
                     <label class="task-filter-field">
-                        <span class="task-filter-label">Deadline</span>
-                        <select name="task_deadline" aria-label="Filter deadline tugas">
-                            <option value="all" @selected($filters['task_deadline'] === 'all')>Semua deadline</option>
+                        <span class="task-filter-label">Tenggat Waktu</span>
+                        <select name="task_deadline" aria-label="Filter tenggat waktu tugas">
+                            <option value="all" @selected($filters['task_deadline'] === 'all')>Semua tenggat</option>
                             <option value="overdue" @selected($filters['task_deadline'] === 'overdue')>Terlambat</option>
                             <option value="today" @selected($filters['task_deadline'] === 'today')>Hari ini</option>
                             <option value="next-7-days" @selected($filters['task_deadline'] === 'next-7-days')>7 hari ke depan</option>
-                            <option value="no-deadline" @selected($filters['task_deadline'] === 'no-deadline')>Tanpa deadline</option>
+                            <option value="no-deadline" @selected($filters['task_deadline'] === 'no-deadline')>Tanpa tenggat waktu</option>
                         </select>
                     </label>
                     <label class="task-filter-field">
@@ -437,7 +457,7 @@
                     </label>
                     <div class="users-filter-actions">
                         <button class="button button--orange" type="submit">Terapkan</button>
-                        <a class="reset-button task-reset-button" href="{{ route('branches.show', ['branch' => $branch, 'tab' => 'tasks']) }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Reset Filter</a>
+                        <a class="reset-button task-reset-button" href="{{ route('branches.show', ['branch' => $branch, 'tab' => 'tasks']) }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Atur Ulang Filter</a>
                     </div>
                 </form>
                 <div class="task-table-wrap branches-table-wrap">
@@ -449,7 +469,7 @@
                                 <th scope="col">Penerima dan progres</th>
                                 <th scope="col">Divisi</th>
                                 <th scope="col">Prioritas</th>
-                                <th scope="col">Deadline</th>
+                                <th scope="col">Tenggat waktu</th>
                                 <th scope="col">Status</th>
                                 <th scope="col">Detail</th>
                             </tr>
@@ -483,7 +503,7 @@
                                     </td>
                                     <td>{{ $task->division?->name ?: 'Belum ditentukan' }}</td>
                                     <td><span class="branch-task-priority branch-task-priority--{{ $task->priority === 'normal' ? 'low' : $task->priority }}">{{ $priorityLabels[$task->priority] ?? $task->priority }}</span></td>
-                                    <td>{{ $task->due_at?->format('d M Y, H:i') ?: 'Tanpa deadline' }}</td>
+                                    <td>{{ $task->due_at?->format('d M Y, H:i') ?: 'Tanpa tenggat waktu' }}</td>
                                     <td><span class="task-status-badge task-status-badge--{{ $displayStatus }}">{{ $statusLabels[$displayStatus] ?? $displayStatus }}</span></td>
                                     <td><a class="button button--subtle" href="{{ route('tasks.index', ['task' => $task->id]) }}">Lihat</a></td>
                                 </tr>
@@ -511,7 +531,7 @@
                                 <div><dt>Dibuat oleh</dt><dd>{{ $task->creator?->name ?: 'Pengguna tidak diketahui' }}</dd></div>
                                 <div><dt>Divisi</dt><dd>{{ $task->division?->name ?: 'Belum ditentukan' }}</dd></div>
                                 <div><dt>Prioritas</dt><dd>{{ $priorityLabels[$task->priority] ?? $task->priority }}</dd></div>
-                                <div><dt>Deadline</dt><dd>{{ $task->due_at?->format('d M Y, H:i') ?: 'Tanpa deadline' }}</dd></div>
+                                <div><dt>Tenggat waktu</dt><dd>{{ $task->due_at?->format('d M Y, H:i') ?: 'Tanpa tenggat waktu' }}</dd></div>
                             </dl>
                             <ul class="branch-task-assignees">
                                 @forelse ($task->assignees as $assignment)
@@ -653,17 +673,24 @@
                 </form>
             </dialog>
         @endif
-        <dialog class="dialog branch-edit-dialog" id="edit-branch-dialog" aria-labelledby="edit-branch-title">
-            <form method="POST" action="{{ route('branches.update', $branch) }}" class="branch-edit-form">
+        <dialog class="dialog branch-edit-dialog" id="edit-branch-dialog" aria-labelledby="edit-branch-title" data-open-on-load="{{ $shouldOpenBranchEditDialog ? 'true' : 'false' }}">
+            <form method="POST" action="{{ route('branches.update', ['branch' => $branch] + $branchEditQueryParameters) }}" class="branch-edit-form">
                 @csrf
                 @method('PUT')
+                <input type="hidden" name="branch_form" value="edit">
                 <div class="dialog__header">
                     <div>
                         <h2 id="edit-branch-title">Ubah Cabang</h2>
                     </div>
-                    <button class="icon-button" type="button" data-close-dialog aria-label="Tutup formulir cabang">
-                        <span class="material-symbols-outlined" aria-hidden="true">close</span>
-                    </button>
+                    @if ($returnToDashboard)
+                        <a class="icon-button" href="{{ route('branches.index', $branchDashboardQuery) }}" aria-label="Kembali ke Dasbor Cabang">
+                            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                        </a>
+                    @else
+                        <button class="icon-button" type="button" data-close-dialog aria-label="Tutup formulir cabang">
+                            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                        </button>
+                    @endif
                 </div>
                 <div class="dialog__body">
                     <div class="branch-edit-form__intro">
@@ -705,7 +732,11 @@
                     </div>
                 </div>
                 <div class="dialog__footer">
-                    <button class="button button--subtle" type="button" data-close-dialog>Batal</button>
+                    @if ($returnToDashboard)
+                        <a class="button button--subtle" href="{{ route('branches.index', $branchDashboardQuery) }}">Batal</a>
+                    @else
+                        <button class="button button--subtle" type="button" data-close-dialog>Batal</button>
+                    @endif
                     <button class="button button--orange" type="submit">
                         <span class="material-symbols-outlined" aria-hidden="true">save</span>
                         <span>Simpan Perubahan</span>
@@ -713,5 +744,21 @@
                 </div>
             </form>
         </dialog>
+        @if ($filters['tab'] === 'members' && $branch->is_active)
+            @can('create', \App\Models\User::class)
+                <x-user-form-dialog
+                    :branches="$userFormBranches"
+                    :division-options="$userFormDivisionOptions"
+                    :editing-user="null"
+                    :editing-super-admin="false"
+                    :selected-role="old('role', 'staff')"
+                    :selected-branch="old('branch_id', $branch->id)"
+                    :selected-division="old('division_id', '')"
+                    :query-parameters="[]"
+                    :return-branch="$branch"
+                />
+            @endcan
+        @endif
+        <x-branch-status-confirm-dialog />
     @endpush
 @endsection

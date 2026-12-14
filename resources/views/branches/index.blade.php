@@ -1,8 +1,18 @@
 @extends('layouts.dashboard')
 
-@section('title', auth()->user()->isBranchAdmin() ? 'Dashboard Cabang' : 'Manajemen Cabang')
+@section('title', auth()->user()->isBranchAdmin() ? 'Dasbor Cabang' : 'Manajemen Cabang')
 
 @section('content')
+    @php
+        $branchDashboardQuery = array_filter([
+            'q' => $filters['q'],
+            'status' => $filters['status'],
+            'sort' => $filters['sort'],
+            'direction' => $filters['direction'],
+            'per_page' => $filters['per_page'],
+            'page' => $branches->currentPage(),
+        ], fn (mixed $value): bool => $value !== '' && $value !== null);
+    @endphp
     <div class="dashboard-content branches-page" data-branch-management>
         @if (session('status'))
             <p class="users-feedback" role="status">{{ session('status') }}</p>
@@ -17,7 +27,7 @@
         <section class="welcome-card task-page__heading branches-page__heading" aria-labelledby="branches-page-title">
             <div class="welcome-card__copy">
                 <div class="welcome-card__title-row">
-                    <h1 id="branches-page-title">Dashboard Cabang</h1>
+                    <h1 id="branches-page-title">Dasbor Cabang</h1>
                     <p class="welcome-card__meta">
                         <span class="material-symbols-outlined" aria-hidden="true">store</span>
                         {{ auth()->user()->isBranchAdmin() ? 'Ringkasan performa, aktivitas, dan akses cepat cabang Anda.' : 'Ringkasan performa, aktivitas, dan akses cepat seluruh cabang.' }}
@@ -61,14 +71,14 @@
             <article class="metric-card metric-card--orange">
                 <span class="metric-card__top"><span>Tugas Terlambat</span><span class="material-symbols-outlined metric-card__icon" aria-hidden="true">warning</span></span>
                 <span class="metric-card__value">{{ number_format($metrics['overdue']) }}</span>
-                <span class="metric-card__detail">Belum selesai dan melewati deadline</span>
+                <span class="metric-card__detail">Belum selesai dan melewati tenggat waktu</span>
             </article>
         </section>
 
         <section class="card branch-dashboard-panel" aria-labelledby="branch-task-overview-title">
             <div class="branch-section-heading">
                 <div>
-                    <h2 id="branch-task-overview-title">Task Overview</h2>
+                    <h2 id="branch-task-overview-title">Ringkasan Tugas</h2>
                     <p>Distribusi status tugas aktif yang melibatkan cabang.</p>
                 </div>
                 <a class="button button--subtle" href="{{ route('tasks.index') }}">Buka Manajemen Tugas</a>
@@ -101,7 +111,7 @@
         <section class="card branch-dashboard-panel" aria-labelledby="branch-performance-title">
             <div class="branch-section-heading">
                 <div>
-                    <h2 id="branch-performance-title">Branch Performance</h2>
+                    <h2 id="branch-performance-title">Performa Cabang</h2>
                     <p>{{ auth()->user()->isBranchAdmin() ? 'Ringkasan anggota, divisi, dan status tugas cabang Anda.' : 'Perbandingan anggota, divisi, dan status tugas per cabang.' }}</p>
                 </div>
             </div>
@@ -206,7 +216,8 @@
                     </select>
                 </label>
                 <div class="users-filter-actions branches-filter-actions">
-                    <a class="reset-button task-reset-button" href="{{ route('branches.index') }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Reset Filter</a>
+                    <a class="reset-button task-reset-button" href="{{ route('branches.index') }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Atur Ulang Filter</a>
+                    <button class="button button--orange" type="submit">Terapkan</button>
                 </div>
             </form>
             <p class="task-filter-summary">Cabang yang ditampilkan: <strong>{{ number_format($branches->total()) }}</strong></p>
@@ -242,9 +253,9 @@
                                 <td><span class="users-status-badge {{ $branch->is_active ? 'is-active' : 'is-inactive' }}">{{ $branch->is_active ? 'Aktif' : 'Nonaktif' }}</span></td>
                                 <td>
                                     <div class="users-row-actions branch-row-actions">
-                                        <button class="button button--slate" type="button" data-action="view-branch-details" data-url="{{ route('branches.show', $branch) }}" aria-label="Detail cabang {{ $branch->name }}">Detail</button>
-                                        <a class="button button--primary-blue" href="{{ route('branches.edit', $branch) }}">Ubah</a>
-                                        <form method="POST" action="{{ route('branches.status', $branch) }}" data-confirm-message="{{ $branch->is_active ? 'Nonaktifkan cabang ini? Anggota dan riwayat task tetap tersimpan.' : 'Aktifkan kembali cabang ini?' }}">
+                                        <a class="button button--slate" href="{{ route('branches.show', $branch) }}" aria-label="Detail cabang {{ $branch->name }}">Detail</a>
+                                        <a class="button button--primary-blue" href="{{ route('branches.edit', ['branch' => $branch] + $branchDashboardQuery + ['return_to_dashboard' => 1]) }}">Ubah</a>
+                                        <form method="POST" action="{{ route('branches.status', $branch) }}" data-branch-status-confirm data-branch-name="{{ $branch->name }}" data-next-status="{{ $branch->is_active ? 'inactive' : 'active' }}">
                                             @csrf
                                             @method('PATCH')
                                             <button class="button {{ $branch->is_active ? 'button--amber' : 'button--teal' }}" type="submit">{{ $branch->is_active ? 'Nonaktifkan' : 'Aktifkan' }}</button>
@@ -273,9 +284,9 @@
                             <div><dt>Divisi</dt><dd>{{ number_format($branch->divisions_count) }}</dd></div>
                         </dl>
                         <div class="users-row-actions branch-row-actions">
-                            <button class="button button--slate" type="button" data-action="view-branch-details" data-url="{{ route('branches.show', $branch) }}" aria-label="Detail cabang {{ $branch->name }}">Detail</button>
-                            <a class="button button--primary-blue" href="{{ route('branches.edit', $branch) }}">Ubah</a>
-                            <form method="POST" action="{{ route('branches.status', $branch) }}" data-confirm-message="{{ $branch->is_active ? 'Nonaktifkan cabang ini? Anggota dan riwayat task tetap tersimpan.' : 'Aktifkan kembali cabang ini?' }}">
+                            <a class="button button--slate" href="{{ route('branches.show', $branch) }}" aria-label="Detail cabang {{ $branch->name }}">Detail</a>
+                            <a class="button button--primary-blue" href="{{ route('branches.edit', ['branch' => $branch] + $branchDashboardQuery + ['return_to_dashboard' => 1]) }}">Ubah</a>
+                            <form method="POST" action="{{ route('branches.status', $branch) }}" data-branch-status-confirm data-branch-name="{{ $branch->name }}" data-next-status="{{ $branch->is_active ? 'inactive' : 'active' }}">
                                 @csrf
                                 @method('PATCH')
                                 <button class="button {{ $branch->is_active ? 'button--amber' : 'button--teal' }}" type="submit">{{ $branch->is_active ? 'Nonaktifkan' : 'Aktifkan' }}</button>
@@ -343,7 +354,7 @@
             <div class="branch-section-heading">
                 <div>
                     <h2 id="branch-recent-activity-title">Aktivitas Cabang Terbaru</h2>
-                    <p>Perubahan administratif cabang dan divisi yang tercatat di audit trail.</p>
+                    <p>Perubahan administratif cabang dan divisi yang tercatat di riwayat audit.</p>
                 </div>
             </div>
             <ol class="branch-activity-list">
@@ -367,11 +378,6 @@
             </ol>
         </section>
 
-        <dialog class="dialog branch-detail-dialog" id="branch-detail-dialog" aria-label="Detail cabang">
-            <div class="dialog__header users-details-shell__header branch-detail-dialog__header" id="branch-detail-dialog-header"></div>
-            <div class="dialog__body branch-detail-dialog__body" id="branch-detail-dialog-content">
-                <div class="loading-state" role="status">Memuat detail cabang…</div>
-            </div>
-        </dialog>
+        <x-branch-status-confirm-dialog />
     </div>
 @endsection

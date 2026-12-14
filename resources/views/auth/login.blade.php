@@ -4,21 +4,23 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0d4b54">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="tab-session-id" content="{{ request()->attributes->get('tab_session_id') }}">
     <title>Masuk - Sukarobot Task Management</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
-    @vite(['resources/css/app.css'])
+    @vite(['resources/css/app.css', 'resources/js/tab-session.js'])
 </head>
 <body class="dashboard-body">
     <main class="login-page">
-        <form class="card login-card" method="POST" action="{{ route('login.store') }}">
+        <form class="card login-card" method="POST" action="{{ route('login.store', ['tab_id' => request()->attributes->get('tab_session_id')]) }}">
             @csrf
             <a class="login-card__brand" href="{{ route('login') }}" aria-label="Sukarobot Academy">
                 <img class="login-card__logo" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
             </a>
             <div>
-                <h1>Masuk ke dashboard</h1>
+                <h1>Masuk ke Dasbor</h1>
                 <p>Gunakan akun yang telah disiapkan oleh administrator.</p>
             </div>
             @if (session('status'))
@@ -27,8 +29,8 @@
             @if ($errors->any())
                 <div class="form-errors" role="alert">{{ $errors->first() }}</div>
             @endif
-            <label class="form-field" for="email">Username atau Email
-                <input id="email" name="email" type="text" value="{{ old('email') }}" placeholder="Username atau email" autocomplete="username" required autofocus>
+            <label class="form-field" for="email">Nama pengguna atau email
+                <input id="email" name="email" type="text" value="{{ old('email') }}" placeholder="Nama pengguna atau email" autocomplete="username" required autofocus>
             </label>
             <div class="form-field">
                 <label for="password">Kata sandi</label>

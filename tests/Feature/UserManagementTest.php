@@ -83,6 +83,8 @@ class UserManagementTest extends TestCase
 
         $this->actingAs($branchAdmin)->get(route('users.index'))
             ->assertOk()
+            ->assertSee('Daftar Pengguna')
+            ->assertSee('Hanya menampilkan pengguna dari cabang Anda')
             ->assertSee('Visible Employee')
             ->assertDontSee('Hidden Employee')
             ->assertDontSee('Branch Peer Admin')
@@ -94,6 +96,32 @@ class UserManagementTest extends TestCase
             ->assertOk()
             ->assertSee('Visible Employee')
             ->assertSee('<span class="users-avatar users-avatar--large" aria-hidden="true">V</span>', false);
+    }
+
+    public function test_branch_admin_pagination_only_shows_users_from_own_branch(): void
+    {
+        [$ownBranch, $ownDivision] = $this->createOrganization('Tasikmalaya', 'Operations');
+        [$otherBranch, $otherDivision] = $this->createOrganization('Bogor', 'Support');
+        $branchAdmin = User::factory()->create([
+            'role' => 'branch_admin',
+            'branch_id' => $ownBranch->id,
+        ]);
+
+        for ($index = 1; $index <= 11; $index++) {
+            $this->createStaff('own-employee-'.$index, $ownBranch, $ownDivision, [
+                'name' => sprintf('Own Employee %02d', $index),
+            ]);
+        }
+
+        $this->createStaff('remote-employee', $otherBranch, $otherDivision, [
+            'name' => 'ZZ Remote Employee',
+        ]);
+
+        $this->actingAs($branchAdmin)->get(route('users.index', ['per_page' => 10, 'page' => 2]))
+            ->assertOk()
+            ->assertSee('Own Employee 11')
+            ->assertDontSee('ZZ Remote Employee')
+            ->assertViewHas('users', fn ($users): bool => $users->total() === 11 && $users->count() === 1);
     }
 
     public function test_karyawan_cannot_access_user_management_or_create_users(): void
@@ -123,6 +151,39 @@ class UserManagementTest extends TestCase
             'user_id' => $superAdmin->id,
             'branch_id' => $branch->id,
             'action' => 'user.created',
+        ]);
+    }
+
+    public function test_super_admin_can_add_a_user_from_a_branch_members_page(): void
+    {
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        [$branch, $division] = $this->createOrganization('Tasikmalaya', 'Operasional');
+
+        $response = $this->actingAs($superAdmin)->get(route('branches.show', [
+            'branch' => $branch,
+            'tab' => 'members',
+        ]));
+
+        $response->assertOk()
+            ->assertSee('Tambah Pengguna')
+            ->assertSee('name="return_branch_id" value="'.$branch->id.'"', false)
+            ->assertSee('name="branch_id" required data-user-branch-select', false);
+        $this->assertMatchesRegularExpression(
+            '/<option value="'.$branch->id.'" data-active="true"\s+selected>/',
+            $response->getContent(),
+        );
+
+        $payload = $this->userPayload('branch-page-employee', $branch, $division);
+        $payload['return_branch_id'] = $branch->id;
+
+        $this->post(route('users.store'), $payload)
+            ->assertRedirect(route('branches.show', ['branch' => $branch, 'tab' => 'members']))
+            ->assertSessionHas('status', 'Pengguna berhasil ditambahkan.');
+
+        $this->assertDatabaseHas('users', [
+            'username' => $payload['username'],
+            'branch_id' => $branch->id,
+            'division_id' => $division->id,
         ]);
     }
 

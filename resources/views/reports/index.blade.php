@@ -1,6 +1,6 @@
 @extends('layouts.dashboard')
 
-@section('title', 'Reports & Analytics')
+@section('title', 'Laporan & Analitik')
 
 @section('content')
     <div class="dashboard-content reports-page">
@@ -17,18 +17,18 @@
         <section class="welcome-card reports-header" aria-labelledby="reports-title">
             <div class="welcome-card__copy">
                 <div class="welcome-card__title-row">
-                    <h1 id="reports-title"><span class="material-symbols-outlined" aria-hidden="true">monitoring</span>Reports &amp; Analytics</h1>
+                    <h1 id="reports-title"><span class="material-symbols-outlined" aria-hidden="true">monitoring</span>Laporan &amp; Analitik</h1>
                     <span class="welcome-card__divider" aria-hidden="true"></span>
                     <p class="welcome-card__meta">
                         <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
                         {{ $period['start']->locale('id')->translatedFormat('d M Y') }} – {{ $period['end']->locale('id')->translatedFormat('d M Y') }}
                     </p>
                 </div>
-                <p class="reports-header__description">Analisis dihitung per assignment, bukan hanya per task.</p>
+                <p class="reports-header__description">Analisis dihitung per penugasan, bukan hanya per tugas.</p>
             </div>
             <a class="button button--orange reports-export" href="{{ route('reports.export', $filters) }}">
                 <span class="material-symbols-outlined" aria-hidden="true">download</span>
-                Export CSV
+                Ekspor PDF
             </a>
         </section>
 
@@ -52,7 +52,7 @@
                         'last_quarter' => 'Kuartal Lalu',
                         'this_year' => 'Tahun Ini',
                         'last_year' => 'Tahun Lalu',
-                        'custom' => 'Rentang Kustom',
+                        'custom' => 'Rentang Khusus',
                     ] as $periodKey => $periodLabel)
                         <option value="{{ $periodKey }}" @selected(($filters['period'] ?? 'this_month') === $periodKey)>{{ $periodLabel }}</option>
                     @endforeach
@@ -98,7 +98,7 @@
                 @endif
             @endforeach
             <div class="reports-filter-actions">
-                <a class="reset-button" href="{{ route('reports.index') }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Reset Filter</a>
+                <a class="reset-button" href="{{ route('reports.index') }}"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Atur Ulang Filter</a>
                 <button class="button button--orange" type="submit" data-loading-text="Memuat laporan…">Terapkan</button>
             </div>
         </form>
@@ -106,20 +106,20 @@
         <section class="reports-section" aria-labelledby="reports-overview-title">
             <div class="reports-section__heading">
                 <div>
-                    <h2 id="reports-overview-title">Overview</h2>
-                    <p>Ringkasan aktivitas assignment dan penyelesaian.</p>
+                    <h2 id="reports-overview-title">Ringkasan</h2>
+                    <p>Ringkasan aktivitas penugasan dan penyelesaian.</p>
                 </div>
             </div>
             <div class="reports-kpi-grid">
                 @foreach ([
-                    ['Total Assignments', $summary['total_assignments'], 'assignment', 'Jumlah assignment yang dibuat pada periode terpilih.', ''],
-                    ['Completed Assignments', $summary['completed_assignments'], 'task_alt', 'Assignment yang benar-benar selesai dalam periode berdasarkan tanggal penyelesaian.', ''],
-                    ['In Progress', $summary['in_progress_assignments'], 'autorenew', 'Status cohort assignment aktif pada akhir periode.', 'reports-kpi-card--blue'],
-                    ['Not Started', $summary['not_started_assignments'], 'pending_actions', 'Status cohort assignment aktif pada akhir periode.', ''],
-                    ['Current Overdue', $summary['current_overdue'], 'warning', 'Assignment aktif yang saat ini melewati deadline dan belum selesai.', 'reports-kpi-card--orange'],
-                    ['Cancelled', $summary['cancelled_assignments'], 'block', 'Assignment yang dibatalkan pada periode terpilih.', ''],
-                    ['Completion Rate', $summary['completion_rate'], 'donut_small', 'Completed dari cohort yang tidak dibatalkan atau dialihkan pada akhir periode.', ''],
-                    ['On-Time Completion Rate', $summary['on_time_completion_rate'], 'schedule', 'Selesai tepat waktu dibanding seluruh assignment yang selesai pada periode.', ''],
+                    ['Total Penugasan', $summary['total_assignments'], 'assignment', 'Jumlah penugasan yang dibuat pada periode terpilih.', ''],
+                    ['Penugasan Selesai', $summary['completed_assignments'], 'task_alt', 'Penugasan yang benar-benar selesai dalam periode berdasarkan tanggal penyelesaian.', ''],
+                    ['Sedang Dikerjakan', $summary['in_progress_assignments'], 'autorenew', 'Status kelompok penugasan aktif pada akhir periode.', 'reports-kpi-card--blue'],
+                    ['Belum Dimulai', $summary['not_started_assignments'], 'pending_actions', 'Status kelompok penugasan aktif pada akhir periode.', ''],
+                    ['Terlambat Saat Ini', $summary['current_overdue'], 'warning', 'Penugasan aktif yang saat ini melewati tenggat waktu dan belum selesai.', 'reports-kpi-card--orange'],
+                    ['Dibatalkan', $summary['cancelled_assignments'], 'block', 'Penugasan yang dibatalkan pada periode terpilih.', ''],
+                    ['Tingkat Penyelesaian', $summary['completion_rate'], 'donut_small', 'Penugasan selesai dari kelompok yang tidak dibatalkan atau dialihkan pada akhir periode.', ''],
+                    ['Tingkat Penyelesaian Tepat Waktu', $summary['on_time_completion_rate'], 'schedule', 'Penugasan yang selesai tepat waktu dibandingkan seluruh penugasan yang selesai pada periode.', ''],
                 ] as [$label, $value, $icon, $detail, $tone])
                     <article class="reports-kpi-card {{ $tone }}">
                         <div class="reports-kpi-card__top">
@@ -129,7 +129,7 @@
                         <strong class="reports-kpi-card__value">
                             @if ($value === null)
                                 0
-                            @elseif (str_contains($label, 'Rate'))
+                            @elseif (in_array($label, ['Tingkat Penyelesaian', 'Tingkat Penyelesaian Tepat Waktu'], true))
                                 {{ number_format((float) $value, 1) }}%
                             @else
                                 {{ number_format((int) $value) }}
@@ -141,9 +141,9 @@
             </div>
             <div class="reports-comparison-grid" aria-label="Perbandingan dengan periode sebelumnya">
                 @foreach ([
-                    ['Assignment dibuat', $comparison['assignments_created'], false],
-                    ['Assignment selesai', $comparison['completed'], false],
-                    ['Completion rate', $comparison['completion_rate'], true],
+                    ['Penugasan dibuat', $comparison['assignments_created'], false],
+                    ['Penugasan selesai', $comparison['completed'], false],
+                    ['Tingkat penyelesaian', $comparison['completion_rate'], true],
                 ] as [$label, $metric, $isRate])
                     <article class="reports-comparison-card">
                         <span>{{ $label }}</span>
@@ -271,7 +271,7 @@
             <div class="reports-panel__heading">
                 <div>
                     <span class="material-symbols-outlined" aria-hidden="true">show_chart</span>
-                    <div><h2 id="reports-trend-title">Task Performance Trend</h2><p>Perubahan assignment berdasarkan tanggal aktivitas.</p></div>
+                    <div><h2 id="reports-trend-title">Tren Kinerja Tugas</h2><p>Perubahan penugasan berdasarkan tanggal aktivitas.</p></div>
                 </div>
                 <span class="reports-panel__aside">{{ ['daily' => 'Harian', 'weekly' => 'Mingguan', 'monthly' => 'Bulanan'][$trend['granularity']] }}</span>
             </div>
@@ -283,10 +283,10 @@
                 @endif
             </div>
             @if ($trend['points'] === [])
-                <p class="reports-empty-state">Belum ada data assignment pada periode ini.</p>
+                <p class="reports-empty-state">Belum ada data penugasan pada periode ini.</p>
             @else
                 <div class="reports-trend">
-                    <svg class="reports-trend__chart" style="min-width: {{ $trendChart['width'] }}px" viewBox="0 0 {{ $trendChart['width'] }} 270" role="img" aria-label="Grafik assignment dibuat, selesai, dan mulai terlambat">
+                    <svg class="reports-trend__chart" style="min-width: {{ $trendChart['width'] }}px" viewBox="0 0 {{ $trendChart['width'] }} 270" role="img" aria-label="Grafik penugasan dibuat, selesai, dan mulai terlambat">
                         <defs>
                             <linearGradient id="reports-trend-created-fill" x1="0" x2="0" y1="0" y2="1">
                                 <stop offset="0%" stop-color="#e5952a" stop-opacity=".28" />
@@ -336,18 +336,18 @@
             <div class="reports-panel__heading">
                 <div>
                     <span class="material-symbols-outlined" aria-hidden="true">donut_small</span>
-                    <div><h2 id="reports-distribution-title">Task Status Distribution</h2><p>Kategori workflow cohort aktif pada akhir periode.</p></div>
+                    <div><h2 id="reports-distribution-title">Distribusi Status Tugas</h2><p>Kategori alur kerja penugasan aktif pada akhir periode.</p></div>
                 </div>
-                <span class="reports-panel__aside">{{ number_format($distributionTotal) }} Assignment</span>
+                <span class="reports-panel__aside">{{ number_format($distributionTotal) }} Penugasan</span>
             </div>
             @if (! $distributionAvailable)
                 <p class="reports-empty-state">Distribusi status belum tersedia untuk akhir periode yang dipilih.</p>
             @elseif ($distributionTotal === 0)
-                <p class="reports-empty-state">Tidak ada assignment aktif pada periode ini.</p>
+                <p class="reports-empty-state">Tidak ada penugasan aktif pada periode ini.</p>
             @else
                 <div class="reports-distribution">
-                    <div class="reports-donut" role="img" aria-label="Distribusi {{ number_format($distributionTotal) }} assignment" style="background: {{ $distributionStyle }}">
-                        <span><strong>{{ number_format($distributionTotal) }}</strong><small>ASSIGNMENT</small></span>
+                    <div class="reports-donut" role="img" aria-label="Distribusi {{ number_format($distributionTotal) }} penugasan" style="background: {{ $distributionStyle }}">
+                        <span><strong>{{ number_format($distributionTotal) }}</strong><small>PENUGASAN</small></span>
                     </div>
                     <div class="reports-distribution__legend">
                         @foreach ($distribution as $category)
@@ -361,14 +361,14 @@
                     </div>
                 </div>
             @endif
-            <p class="reports-panel__note">Assignment yang dialihkan atau dibatalkan tidak ditampilkan sebagai kategori workflow.</p>
+            <p class="reports-panel__note">Penugasan yang dialihkan atau dibatalkan tidak ditampilkan sebagai kategori alur kerja.</p>
         </section>
 
         <section class="card reports-panel" aria-labelledby="reports-branch-title">
             <div class="reports-panel__heading">
                 <div>
                     <span class="material-symbols-outlined" aria-hidden="true">domain</span>
-                    <div><h2 id="reports-branch-title">{{ auth()->user()->isSuperAdmin() ? 'Branch Performance' : 'Performa Cabang' }}</h2><p>Perbandingan berbasis individual assignment.</p></div>
+                    <div><h2 id="reports-branch-title">Performa Cabang</h2><p>Perbandingan berdasarkan setiap penugasan.</p></div>
                 </div>
             </div>
             <div class="reports-table-wrap">
@@ -381,8 +381,8 @@
                             <th scope="col">Sedang dikerjakan</th>
                             <th scope="col">Belum dimulai</th>
                             <th scope="col">Terlambat saat ini</th>
-                            <th scope="col">Completion rate</th>
-                            <th scope="col">On-time</th>
+                            <th scope="col">Tingkat penyelesaian</th>
+                            <th scope="col">Tepat waktu</th>
                             <th scope="col">Dibatalkan</th>
                             @if (auth()->user()->isSuperAdmin())<th scope="col">Detail</th>@endif
                         </tr>
@@ -432,7 +432,7 @@
             <div class="reports-panel__heading">
                 <div>
                     <span class="material-symbols-outlined" aria-hidden="true">groups</span>
-                    <div><h2 id="reports-employee-title">Employee Workload &amp; Performance</h2><p>Setiap baris mewakili seorang karyawan dan assignment pada periode.</p></div>
+                    <div><h2 id="reports-employee-title">Beban Kerja &amp; Kinerja Karyawan</h2><p>Setiap baris mewakili seorang karyawan dan penugasan pada periode.</p></div>
                 </div>
             </div>
             <form class="reports-subfilters" method="GET" action="{{ route('reports.index') }}" aria-label="Cari dan urutkan karyawan">
@@ -444,7 +444,7 @@
                 <label class="reports-search"><span class="sr-only">Cari karyawan</span><input class="field-control" type="search" name="employee_q" value="{{ $filters['employee_q'] ?? '' }}" placeholder="Cari nama karyawan…"></label>
                 <label><span class="sr-only">Urutkan karyawan berdasarkan</span>
                     <select class="field-control" name="employee_sort">
-                        @foreach (['name' => 'Nama', 'total' => 'Total assignment', 'completed' => 'Selesai', 'in_progress' => 'Sedang dikerjakan', 'not_started' => 'Belum dimulai', 'overdue' => 'Terlambat pada akhir periode'] as $sortKey => $sortLabel)
+                        @foreach (['name' => 'Nama', 'total' => 'Total penugasan', 'completed' => 'Selesai', 'in_progress' => 'Sedang dikerjakan', 'not_started' => 'Belum dimulai', 'overdue' => 'Terlambat pada akhir periode'] as $sortKey => $sortLabel)
                             <option value="{{ $sortKey }}" @selected(($filters['employee_sort'] ?? 'name') === $sortKey)>{{ $sortLabel }}</option>
                         @endforeach
                     </select>
@@ -459,7 +459,7 @@
             </form>
             <div class="reports-table-wrap">
                 <table class="reports-table">
-                    <thead><tr><th>Nama karyawan</th><th>Cabang</th><th>Divisi</th><th>Total</th><th>Selesai</th><th>Sedang dikerjakan</th><th>Belum dimulai</th><th>Terlambat akhir periode</th><th>Completion rate</th><th>On-time</th><th>Dibatalkan</th></tr></thead>
+                    <thead><tr><th>Nama karyawan</th><th>Cabang</th><th>Divisi</th><th>Total</th><th>Selesai</th><th>Sedang dikerjakan</th><th>Belum dimulai</th><th>Terlambat akhir periode</th><th>Tingkat penyelesaian</th><th>Tepat waktu</th><th>Dibatalkan</th></tr></thead>
                     <tbody>
                         @forelse ($employeePerformance as $employee)
                             <tr>
@@ -493,22 +493,22 @@
             <div class="reports-panel__heading">
                 <div>
                     <span class="material-symbols-outlined" aria-hidden="true">table_view</span>
-                    <div><h2 id="reports-detail-title">Detailed Task Report</h2><p>Detail setiap assignment dengan batas akses sesuai role.</p></div>
+                    <div><h2 id="reports-detail-title">Laporan Tugas Terperinci</h2><p>Detail setiap penugasan dengan batas akses sesuai peran.</p></div>
                 </div>
             </div>
             @if (isset($filters['task_id']))
                 <div class="reports-selected-task">
-                    <span>Menampilkan seluruh assignment task terpilih yang dapat Anda akses.</span>
-                    <a href="{{ route('reports.index', collect($filters)->except(['task_id', 'assignment_page'])->all()) }}">Hapus pilihan task</a>
+                    <span>Menampilkan seluruh penugasan untuk tugas terpilih yang dapat Anda akses.</span>
+                    <a href="{{ route('reports.index', collect($filters)->except(['task_id', 'assignment_page'])->all()) }}">Hapus pilihan tugas</a>
                 </div>
             @endif
-            <form class="reports-subfilters reports-subfilters--detail" method="GET" action="{{ route('reports.index') }}" aria-label="Filter detailed task report">
+            <form class="reports-subfilters reports-subfilters--detail" method="GET" action="{{ route('reports.index') }}" aria-label="Filter laporan tugas terperinci">
                 @foreach ($filters as $key => $value)
                     @if (! in_array($key, ['task_q', 'task_employee', 'task_status', 'task_priority', 'task_overdue', 'task_id', 'employee_page', 'assignment_page'], true))
                         <input type="hidden" name="{{ $key }}" value="{{ $value }}">
                     @endif
                 @endforeach
-                <input class="field-control" type="search" name="task_q" value="{{ $filters['task_q'] ?? '' }}" placeholder="Cari judul task…" aria-label="Cari judul task">
+                <input class="field-control" type="search" name="task_q" value="{{ $filters['task_q'] ?? '' }}" placeholder="Cari judul tugas…" aria-label="Cari judul tugas">
                 <input class="field-control" type="search" name="task_employee" value="{{ $filters['task_employee'] ?? '' }}" placeholder="Cari karyawan…" aria-label="Cari karyawan">
                 <select class="field-control" name="task_status" aria-label="Filter status">
                     <option value="">Semua status</option>
@@ -522,8 +522,8 @@
                     <option value="medium" @selected(($filters['task_priority'] ?? '') === 'medium')>Sedang</option>
                     <option value="low" @selected(($filters['task_priority'] ?? '') === 'low')>Rendah</option>
                 </select>
-                <select class="field-control" name="task_overdue" aria-label="Filter assignment terlambat">
-                    <option value="">Semua deadline</option>
+                <select class="field-control" name="task_overdue" aria-label="Filter penugasan terlambat">
+                    <option value="">Semua tenggat</option>
                     <option value="yes" @selected(($filters['task_overdue'] ?? '') === 'yes')>Terlambat saat ini</option>
                     <option value="no" @selected(($filters['task_overdue'] ?? '') === 'no')>Tidak terlambat saat ini</option>
                 </select>
@@ -532,7 +532,7 @@
             <div class="reports-table-wrap">
                 <table class="reports-table reports-table--detail">
                     <thead>
-                        <tr><th>Task</th><th>Dibuat oleh / tanggal</th><th>Prioritas</th><th>Assignee</th><th>Cabang</th><th>Divisi</th><th>Status</th><th>Deadline</th><th>Tanggal selesai</th><th>Ketepatan</th><th>Lifecycle</th><th>Aksi</th></tr>
+                        <tr><th>Tugas</th><th>Dibuat oleh / tanggal</th><th>Prioritas</th><th>Penanggung jawab</th><th>Cabang</th><th>Divisi</th><th>Status</th><th>Tenggat waktu</th><th>Tanggal selesai</th><th>Ketepatan</th><th>Siklus</th><th>Aksi</th></tr>
                     </thead>
                     <tbody>
                         @forelse ($assignments as $assignment)
@@ -545,7 +545,7 @@
                             @endphp
                             <tr>
                                 <th scope="row">
-                                    <a class="reports-task-link" href="{{ route('reports.index', array_merge($filters, ['task_id' => $assignment->task_id, 'assignment_page' => 1])) }}">{{ $assignment->task?->title ?? 'Task tidak tersedia' }}</a>
+                                    <a class="reports-task-link" href="{{ route('reports.index', array_merge($filters, ['task_id' => $assignment->task_id, 'assignment_page' => 1])) }}">{{ $assignment->task?->title ?? 'Tugas tidak tersedia' }}</a>
                                     <small>#{{ $assignment->task_id }}</small>
                                 </th>
                                 <td>{{ $assignment->task?->creator?->name ?? 'Pengguna dihapus' }}<small>{{ $assignment->task?->created_at?->locale('id')->translatedFormat('d M Y') ?? 'Tanggal tidak tersedia' }}</small></td>
@@ -582,10 +582,10 @@
                                                 <form method="POST" action="{{ route('reports.assignments.deadline', $assignment) }}">
                                                     @csrf
                                                     @method('PUT')
-                                                    <label>Deadline assignment
+                                                    <label>Tenggat waktu penugasan
                                                         <input class="field-control" type="datetime-local" name="deadline_at" min="{{ now()->addMinute()->format('Y-m-d\TH:i') }}" value="{{ $assignment->deadline_at?->format('Y-m-d\TH:i') }}" required>
                                                     </label>
-                                                    <button class="button button--subtle" type="submit">Perbarui deadline</button>
+                                                    <button class="button button--subtle" type="submit">Perbarui tenggat waktu</button>
                                                 </form>
                                                 @php
                                                     $availableReplacementTargets = $reassignmentTargets->reject(
@@ -603,15 +603,15 @@
                                                                 @endforeach
                                                             </select>
                                                         </label>
-                                                        <button class="button button--subtle" type="submit">Alihkan assignment</button>
+                                                        <button class="button button--subtle" type="submit">Alihkan penugasan</button>
                                                     </form>
                                                 @endif
-                                                <form method="POST" action="{{ route('reports.assignments.cancel', $assignment) }}" data-confirm-message="Batalkan assignment ini? Tindakan ini tidak dapat dibatalkan.">
+                                                <form method="POST" action="{{ route('reports.assignments.cancel', $assignment) }}" data-confirm-message="Batalkan penugasan ini? Tindakan ini tidak dapat dibatalkan.">
                                                     @csrf
                                                     <label>Alasan pembatalan
                                                         <textarea class="field-control" name="reason" rows="2" maxlength="2000" required></textarea>
                                                     </label>
-                                                    <button class="button button--danger" type="submit">Batalkan assignment</button>
+                                                    <button class="button button--danger" type="submit">Batalkan penugasan</button>
                                                 </form>
                                             </div>
                                         </details>
@@ -621,7 +621,7 @@
                                 </td>
                             </tr>
                         @empty
-                            <tr><td class="reports-table__empty" colspan="12">Tidak ada assignment yang cocok dengan filter.</td></tr>
+                            <tr><td class="reports-table__empty" colspan="12">Tidak ada penugasan yang cocok dengan filter.</td></tr>
                         @endforelse
                     </tbody>
                 </table>
@@ -632,9 +632,9 @@
                 :page-size-options="$pageSizeOptions"
                 page-key="assignment_page"
                 per-page-key="assignment_per_page"
-                record-label="assignment"
+                record-label="penugasan"
             />
-            <p class="reports-panel__note">Saat task dipilih, seluruh assignment task tersebut yang berada dalam cakupan akses akan ditampilkan, termasuk riwayat yang dialihkan atau dibatalkan.</p>
+            <p class="reports-panel__note">Saat tugas dipilih, seluruh penugasannya yang berada dalam cakupan akses akan ditampilkan, termasuk riwayat yang dialihkan atau dibatalkan.</p>
         </section>
     </div>
 @endsection

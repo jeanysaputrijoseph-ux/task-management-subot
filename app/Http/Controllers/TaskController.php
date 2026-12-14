@@ -13,18 +13,19 @@ use App\Models\TaskStatus;
 use App\Models\User;
 use App\Support\TaskDescriptionSanitizer;
 use App\Support\TaskNotificationService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class TaskController extends Controller
 {
@@ -134,11 +135,14 @@ class TaskController extends Controller
             ->orderBy('name')
             ->orderBy('id')
             ->limit(20)
-            ->get(['id', 'name', 'username', 'branch_id', 'division_id'])
+            ->get(['id', 'name', 'username', 'profile_photo_path', 'branch_id', 'division_id'])
             ->map(fn (User $assignee): array => [
                 'id' => $assignee->id,
                 'name' => $assignee->name,
                 'username' => $assignee->username,
+                'profile_photo_url' => $assignee->profile_photo_path
+                    ? Storage::disk('public')->url($assignee->profile_photo_path)
+                    : null,
                 'branch_id' => $assignee->branch_id,
                 'branch' => ['name' => $assignee->branch?->name],
                 'division' => ['name' => $assignee->division?->name],
@@ -148,7 +152,7 @@ class TaskController extends Controller
         return response()->json(['assignees' => $assignees]);
     }
 
-    public function export(Request $request): StreamedResponse
+    public function export(Request $request): Response
     {
         $filters = $request->validate([
             'q' => ['nullable', 'string', 'max:120'],
@@ -166,38 +170,92 @@ class TaskController extends Controller
             ->with(['branch', 'division', 'assignee', 'creator', 'assignees.user'])
             ->orderBy('id');
 
-        return response()->streamDownload(function () use ($query): void {
-            $output = fopen('php://output', 'wb');
-            if ($output === false) {
-                throw new \RuntimeException('Unable to open the task export stream.');
+        $tasks = $query->get()->map(function (Task $task): array {
+            $status = $task->status;
+            if ($status !== 'completed' && $task->due_at?->isPast()) {
+                $status = 'overdue';
             }
 
-            fwrite($output, "\xEF\xBB\xBF");
-            fputcsv($output, ['Referensi', 'Judul', 'Deskripsi', 'Status', 'Prioritas', 'Tenggat', 'PIC', 'Cabang', 'Divisi', 'Dibuat oleh'], ',', '"', '');
-            $query->chunkById(500, function ($tasks) use ($output): void {
-                foreach ($tasks as $task) {
-                    $status = $task->status;
-                    if ($status !== 'completed' && $task->due_at?->isPast()) {
-                        $status = 'overdue';
-                    }
+            return [
+                'reference' => 'TSK-'.str_pad((string) $task->id, 3, '0', STR_PAD_LEFT),
+                'title' => $task->title,
+                'description' => $this->descriptionText(TaskDescriptionSanitizer::sanitize($task->description)),
+                'status' => [
+                    'todo' => 'Belum Dikerjakan',
+                    'in_progress' => 'Sedang Dikerjakan',
+                    'completed' => 'Selesai',
+                    'overdue' => 'Terlambat',
+                ][$status] ?? $status,
+                'priority' => ['low' => 'Rendah', 'medium' => 'Sedang', 'high' => 'Tinggi'][$task->priority] ?? $task->priority,
+                'deadline' => $task->due_at?->locale('id')->translatedFormat('d M Y H:i') ?? 'Tanpa tenggat',
+                'assignees' => $task->assignees->pluck('user.name')->filter()->implode(', ')
+                    ?: ($task->assignee?->name ?? 'Belum ditugaskan'),
+                'branch' => $task->branch?->name ?? 'Tugas pribadi',
+                'division' => $task->division?->name ?? '',
+                'creator' => $task->creator?->name ?? 'Pengguna dihapus',
+            ];
+        });
 
-                    $values = [
-                        'TSK-'.str_pad((string) $task->id, 3, '0', STR_PAD_LEFT),
-                        $task->title,
-                        $this->descriptionText(TaskDescriptionSanitizer::sanitize($task->description)),
-                        ['todo' => 'Belum Dikerjakan', 'in_progress' => 'Sedang Dikerjakan', 'completed' => 'Selesai', 'overdue' => 'Terlambat'][$status] ?? $status,
-                        ['low' => 'Rendah', 'medium' => 'Sedang', 'high' => 'Tinggi'][$task->priority] ?? $task->priority,
-                        $task->due_at?->toIso8601String(),
-                        $task->assignees->pluck('user.name')->filter()->implode(', ') ?: ($task->assignee?->name ?? 'Belum ditugaskan'),
-                        $task->branch?->name ?? 'Task pribadi',
-                        $task->division?->name ?? '',
-                        $task->creator->name,
-                    ];
-                    fputcsv($output, array_map($this->safeCsvValue(...), $values), ',', '"', '');
-                }
-            });
-            fclose($output);
-        }, 'tasks.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        return Pdf::loadView('pdf.exports.tasks', [
+            'reportTitle' => 'Laporan Manajemen Tugas',
+            'generatedAt' => now()->locale('id')->translatedFormat('d M Y H:i'),
+            'filterSummary' => $this->taskExportFilterSummary($filters),
+            'tasks' => $tasks,
+        ])->setPaper('a4', 'landscape')->download('tasks.pdf');
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, string>
+     */
+    private function taskExportFilterSummary(array $filters): array
+    {
+        $labels = [
+            'q' => 'Pencarian',
+            'status' => 'Status',
+            'branch' => 'Cabang',
+            'division' => 'Divisi',
+            'assignee' => 'PIC',
+            'personal' => 'Tugas pribadi',
+            'deadline' => 'Filter tenggat',
+            'priority' => 'Prioritas',
+            'start' => 'Tenggat dari',
+            'end' => 'Tenggat sampai',
+        ];
+        $values = [];
+
+        foreach ($filters as $key => $value) {
+            if (! isset($labels[$key]) || $value === null || $value === '') {
+                continue;
+            }
+
+            if ($key === 'personal' && ! $value) {
+                continue;
+            }
+
+            $values[$labels[$key]] = match ($key) {
+                'branch' => Branch::query()->whereKey($value)->value('name') ?? 'ID '.$value,
+                'division' => Division::query()->whereKey($value)->value('name') ?? 'ID '.$value,
+                'assignee' => User::query()->withTrashed()->whereKey($value)->value('name') ?? 'ID '.$value,
+                'status' => TaskStatus::query()->where('slug', $value)->value('name') ?? match ($value) {
+                    'all' => 'Semua status',
+                    'overdue' => 'Terlambat',
+                    default => (string) $value,
+                },
+                'priority' => ['low' => 'Rendah', 'medium' => 'Sedang', 'high' => 'Tinggi', 'all' => 'Semua prioritas'][$value] ?? (string) $value,
+                'deadline' => [
+                    'all' => 'Semua tenggat',
+                    'overdue' => 'Terlambat',
+                    'today' => 'Hari ini',
+                    'next-7-days' => '7 hari ke depan',
+                    'no-deadline' => 'Tanpa tenggat',
+                ][$value] ?? (string) $value,
+                'personal' => 'Ya',
+                default => (string) $value,
+            };
+        }
+
+        return $values;
     }
 
     public function storeStatus(Request $request): JsonResponse|RedirectResponse
@@ -240,7 +298,7 @@ class TaskController extends Controller
         ]);
 
         if (! $request->expectsJson()) {
-            return redirect()->route('settings.index')->with('status', 'Status task berhasil ditambahkan.');
+            return redirect()->route('settings.index')->with('status', 'Status tugas berhasil ditambahkan.');
         }
 
         return response()->json(['status' => $status], 201);
@@ -260,7 +318,7 @@ class TaskController extends Controller
             && $data['progress'] !== $status->progress
             && ($status->is_default || $status->assignments()->exists())) {
             throw ValidationException::withMessages([
-                'progress' => 'Kategori workflow status bawaan atau yang sudah digunakan tidak dapat diubah.',
+                'progress' => 'Kategori alur kerja untuk status bawaan atau status yang sudah digunakan tidak dapat diubah.',
             ]);
         }
         $oldValues = ['name' => $status->name, 'progress' => $status->progress, 'color' => $status->color];
@@ -277,7 +335,7 @@ class TaskController extends Controller
         ]);
 
         if (! $request->expectsJson()) {
-            return redirect()->route('settings.index')->with('status', 'Status task berhasil diperbarui.');
+            return redirect()->route('settings.index')->with('status', 'Status tugas berhasil diperbarui.');
         }
 
         return response()->json(['status' => $status->fresh()]);
@@ -287,10 +345,10 @@ class TaskController extends Controller
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
         if ($status->assignments()->exists()) {
-            throw ValidationException::withMessages(['status' => 'Status masih digunakan oleh penerima task.']);
+            throw ValidationException::withMessages(['status' => 'Status masih digunakan oleh penerima tugas.']);
         }
         if (TaskStatus::query()->count() <= 1) {
-            throw ValidationException::withMessages(['status' => 'Minimal satu status task harus tetap tersedia.']);
+            throw ValidationException::withMessages(['status' => 'Minimal satu status tugas harus tetap tersedia.']);
         }
         $oldValues = ['name' => $status->name, 'progress' => $status->progress, 'color' => $status->color];
         ActivityLog::query()->create([
@@ -305,7 +363,7 @@ class TaskController extends Controller
         $status->delete();
 
         if (! $request->expectsJson()) {
-            return redirect()->route('settings.index')->with('status', 'Status task berhasil dihapus.');
+            return redirect()->route('settings.index')->with('status', 'Status tugas berhasil dihapus.');
         }
 
         return response()->json(['message' => 'Status berhasil dihapus.']);
@@ -335,18 +393,19 @@ class TaskController extends Controller
             'assignee_ids.*' => ['required', 'integer', 'distinct', 'exists:users,id'],
             'due_at' => ['required', 'date', function (string $attribute, mixed $value, \Closure $fail): void {
                 if (Carbon::parse($value)->lt(now())) {
-                    $fail('Deadline tidak boleh lebih awal dari waktu pembuatan task.');
+                    $fail('Tenggat waktu tidak boleh lebih awal dari waktu pembuatan tugas.');
                 }
             }],
             'priority' => ['required', Rule::in(self::PRIORITIES)],
-            'attachment' => ['nullable', 'file', 'max:10240', 'mimes:pdf,jpg,jpeg,png,docx,xlsx,csv', 'extensions:pdf,jpg,jpeg,png,docx,xlsx,csv'],
+            'attachment_url' => ['nullable', 'url:http,https', 'max:2048'],
+            'attachment' => ['nullable', 'file', 'max:5120', 'mimes:pdf,jpg,jpeg,png,docx,xlsx,csv', 'extensions:pdf,jpg,jpeg,png,docx,xlsx,csv'],
             'personal' => ['prohibited'],
         ]);
 
         if ($request->user()->role === 'staff') {
             $data['assignee_ids'] = [$request->user()->id];
         } elseif (empty($data['assignee_ids'])) {
-            throw ValidationException::withMessages(['assignee_ids' => 'Pilih setidaknya satu penerima task.']);
+            throw ValidationException::withMessages(['assignee_ids' => 'Pilih setidaknya satu penerima tugas.']);
         }
 
         $this->validateAssigneeIds($data['assignee_ids'], $request->user());
@@ -363,6 +422,7 @@ class TaskController extends Controller
                 $task = Task::query()->create([
                     'title' => $data['title'],
                     'description' => TaskDescriptionSanitizer::sanitize($data['description'] ?? null) ?: null,
+                    'attachment_url' => $data['attachment_url'] ?? null,
                     'branch_id' => $branch?->id,
                     'division_id' => $division?->id,
                     'assignee_id' => $firstAssignee->id,
@@ -416,7 +476,7 @@ class TaskController extends Controller
                     ]);
                 }
 
-                $this->recordActivity($request->user(), $task, 'task.created', 'membuat task '.$task->title);
+                $this->recordActivity($request->user(), $task, 'task.created', 'membuat tugas '.$task->title);
 
                 return $task;
             }, attempts: 3);
@@ -440,12 +500,12 @@ class TaskController extends Controller
 
         if ($request->expectsJson()) {
             return response()->json([
-                'message' => 'Task berhasil disimpan.',
+                'message' => 'Tugas berhasil disimpan.',
                 'task' => $this->taskData($task),
             ], 201);
         }
 
-        return redirect()->route('dashboard')->with('status', 'Task "'.$task->title.'" berhasil disimpan.');
+        return redirect()->route('dashboard')->with('status', 'Tugas "'.$task->title.'" berhasil disimpan.');
     }
 
     public function update(Request $request, Task $task, TaskNotificationService $notifications): JsonResponse
@@ -454,15 +514,19 @@ class TaskController extends Controller
         $data = $request->validate([
             'title' => ['required', 'string', 'max:120'],
             'description' => ['nullable', 'string', 'max:5000'],
+            'attachment_url' => ['nullable', 'url:http,https', 'max:2048'],
             'due_at' => ['required', 'date', function (string $attribute, mixed $value, \Closure $fail): void {
                 if (Carbon::parse($value)->lt(now())) {
-                    $fail('Deadline tidak boleh lebih awal dari waktu saat ini.');
+                    $fail('Tenggat waktu tidak boleh lebih awal dari waktu saat ini.');
                 }
             }],
             'priority' => ['required', Rule::in(self::PRIORITIES)],
         ]);
 
         $description = TaskDescriptionSanitizer::sanitize($data['description'] ?? null) ?: null;
+        $attachmentUrl = array_key_exists('attachment_url', $data)
+            ? $data['attachment_url']
+            : $task->attachment_url;
         $dueAt = Carbon::parse($data['due_at']);
         $changedFields = [];
         if ($task->title !== $data['title']) {
@@ -471,6 +535,9 @@ class TaskController extends Controller
         if ($task->description !== $description) {
             $changedFields[] = 'deskripsi';
         }
+        if ($task->attachment_url !== $attachmentUrl) {
+            $changedFields[] = 'link lampiran';
+        }
         if (! $task->due_at?->equalTo($dueAt)) {
             $changedFields[] = 'tenggat';
         }
@@ -478,17 +545,19 @@ class TaskController extends Controller
             $changedFields[] = 'prioritas';
         }
 
-        $activity = DB::transaction(function () use ($data, $description, $dueAt, $request, $task): ActivityLog {
+        $activity = DB::transaction(function () use ($data, $description, $attachmentUrl, $dueAt, $request, $task): ActivityLog {
             $deadlineChanged = ! $task->due_at?->equalTo($dueAt);
             $oldValues = [
                 'title' => $task->title,
                 'description' => $task->description,
+                'attachment_url' => $task->attachment_url,
                 'due_at' => $task->due_at?->toIso8601String(),
                 'priority' => $task->priority,
             ];
             $task->update([
                 'title' => $data['title'],
                 'description' => $description,
+                'attachment_url' => $attachmentUrl,
                 'due_at' => $data['due_at'] ?? null,
                 'priority' => $data['priority'],
             ]);
@@ -522,11 +591,12 @@ class TaskController extends Controller
                 $request->user(),
                 $task,
                 'task.updated',
-                'memperbarui task '.$task->title,
+                'memperbarui tugas '.$task->title,
                 $oldValues,
                 [
                     'title' => $task->title,
                     'description' => $task->description,
+                    'attachment_url' => $task->attachment_url,
                     'due_at' => $task->due_at?->toIso8601String(),
                     'priority' => $task->priority,
                 ],
@@ -544,7 +614,7 @@ class TaskController extends Controller
         }
 
         return response()->json([
-            'message' => 'Task berhasil diperbarui.',
+            'message' => 'Tugas berhasil diperbarui.',
             'task' => $this->taskData($task->fresh()->load([
                 'branch', 'division', 'assignee', 'creator', 'assignees.user.branch', 'assignees.user.division',
                 'assignees.status', 'assignees.branch', 'assignees.division', 'assignees.comments.author', 'attachments',
@@ -603,7 +673,7 @@ class TaskController extends Controller
 
             return [
                 $status,
-                $this->recordActivity($request->user(), $task, 'task.status_updated', 'mengubah status task '.$task->title.' menjadi '.$status->name),
+                $this->recordActivity($request->user(), $task, 'task.status_updated', 'mengubah status tugas '.$task->title.' menjadi '.$status->name),
             ];
         });
         if ($activity instanceof ActivityLog) {
@@ -620,7 +690,7 @@ class TaskController extends Controller
 
         if ($request->expectsJson()) {
             return response()->json([
-                'message' => 'Status task berhasil diperbarui.',
+                'message' => 'Status tugas berhasil diperbarui.',
                 'task' => $this->taskData($task->fresh()->load([
                     'branch', 'division', 'assignee', 'creator', 'assignees.user.branch', 'assignees.user.division',
                     'assignees.status', 'assignees.branch', 'assignees.division', 'assignees.comments.author', 'attachments',
@@ -628,18 +698,18 @@ class TaskController extends Controller
             ]);
         }
 
-        return back()->with('status', 'Status task berhasil diperbarui.');
+        return back()->with('status', 'Status tugas berhasil diperbarui.');
     }
 
     public function destroy(Request $request, Task $task): JsonResponse
     {
         $this->authorizeManage($request->user(), $task);
         DB::transaction(function () use ($request, $task): void {
-            $this->recordActivity($request->user(), $task, 'task.archived', 'mengarsipkan task '.$task->title);
+            $this->recordActivity($request->user(), $task, 'task.archived', 'mengarsipkan tugas '.$task->title);
             $task->delete();
         });
 
-        return response()->json(['message' => 'Task berhasil diarsipkan.']);
+        return response()->json(['message' => 'Tugas berhasil diarsipkan.']);
     }
 
     public function storeComment(Request $request, Task $task, TaskNotificationService $notifications): JsonResponse
@@ -658,7 +728,7 @@ class TaskController extends Controller
                 'user_id' => $request->user()->id,
                 'body' => trim($data['body']),
             ]);
-            $this->recordActivity($request->user(), $task, 'task.comment_created', 'menambahkan komentar pada task '.$task->title);
+            $this->recordActivity($request->user(), $task, 'task.comment_created', 'menambahkan komentar pada tugas '.$task->title);
 
             return $comment;
         });
@@ -688,7 +758,7 @@ class TaskController extends Controller
         ]);
         DB::transaction(function () use ($data, $request, $task, $taskComment): void {
             $taskComment->update(['body' => trim($data['body'])]);
-            $this->recordActivity($request->user(), $task, 'task.comment_updated', 'memperbarui komentar pada task '.$task->title);
+            $this->recordActivity($request->user(), $task, 'task.comment_updated', 'memperbarui komentar pada tugas '.$task->title);
         });
 
         return response()->json([
@@ -702,7 +772,7 @@ class TaskController extends Controller
         $taskComment = $task->comments()->whereKey($comment)->firstOrFail();
         $this->authorizeComment($request->user(), $taskComment);
         DB::transaction(function () use ($request, $task, $taskComment): void {
-            $this->recordActivity($request->user(), $task, 'task.comment_archived', 'mengarsipkan komentar pada task '.$task->title);
+            $this->recordActivity($request->user(), $task, 'task.comment_archived', 'mengarsipkan komentar pada tugas '.$task->title);
             $taskComment->delete();
         });
 
@@ -818,6 +888,7 @@ class TaskController extends Controller
             'title' => $task->title,
             'description' => $description,
             'descriptionText' => $this->descriptionText($description),
+            'attachmentUrl' => $task->attachment_url,
             'status' => $task->status,
             'statusName' => $singleStatusAssignment?->status?->name,
             'statusColor' => $singleStatusAssignment?->status?->color,
@@ -828,9 +899,9 @@ class TaskController extends Controller
             'creator' => $task->creator?->name ?? 'Pengguna dihapus',
             'assigneeId' => $assignments->first()?->user_id,
             'assigneeName' => $assignments->pluck('user.name')->filter()->implode(', ') ?: 'Belum ditugaskan',
-            'assigneeRole' => $assignments->first()?->user?->role ? str_replace('_', ' ', $assignments->first()->user->role) : '',
+            'assigneeRole' => $this->roleLabel($assignments->first()?->user?->role),
             'branchId' => $task->branch_id,
-            'branchName' => $task->personal ? 'Tugas Personal' : ($task->branch?->name ?? 'Cabang tidak tersedia'),
+            'branchName' => $task->personal ? 'Tugas Pribadi' : ($task->branch?->name ?? 'Cabang tidak tersedia'),
             'divisionId' => $task->division_id,
             'division' => $task->personal ? '—' : ($task->division?->name ?? 'Divisi tidak tersedia'),
             'assignees' => $assignments->map(fn (TaskAssignee $assignment): array => [
@@ -838,8 +909,8 @@ class TaskController extends Controller
                 'branchId' => $assignment->branch_id,
                 'userId' => $assignment->user_id,
                 'name' => $assignment->user?->name ?? 'Pengguna dihapus',
-                'role' => $assignment->user?->role ? str_replace('_', ' ', $assignment->user->role) : '',
-                'branch' => $task->personal ? 'Tugas Personal' : ($assignment->branch?->name ?? 'Cabang tidak tersedia'),
+                'role' => $this->roleLabel($assignment->user?->role),
+                'branch' => $task->personal ? 'Tugas Pribadi' : ($assignment->branch?->name ?? 'Cabang tidak tersedia'),
                 'division' => $task->personal ? '—' : ($assignment->division?->name ?? 'Divisi tidak tersedia'),
                 'status' => $assignment->status?->slug ?? 'todo',
                 'statusName' => $assignment->status?->name ?? 'Belum Dikerjakan',
@@ -867,7 +938,7 @@ class TaskController extends Controller
             'assignmentId' => $comment->task_assignee_id,
             'authorId' => $comment->user_id,
             'authorName' => $comment->author?->name ?? 'Pengguna dihapus',
-            'role' => $comment->author?->role ? str_replace('_', ' ', $comment->author->role) : '',
+            'role' => $this->roleLabel($comment->author?->role),
             'text' => $comment->body,
             'createdAt' => $comment->created_at?->toIso8601String(),
         ];
@@ -882,6 +953,16 @@ class TaskController extends Controller
         );
 
         return trim(preg_replace('/\s+/', ' ', $text) ?? $text);
+    }
+
+    private function roleLabel(?string $role): string
+    {
+        return match ($role) {
+            'super_admin' => 'Admin Super',
+            'branch_admin' => 'Admin Cabang',
+            'staff' => 'Karyawan',
+            default => '',
+        };
     }
 
     private function authorizeView(User $user, Task $task): void
@@ -939,7 +1020,7 @@ class TaskController extends Controller
             throw ValidationException::withMessages(['assignee_ids' => 'Admin Cabang hanya dapat memilih karyawan dari cabangnya.']);
         }
         if ($actor->role === 'staff' && $assignees->contains(fn (User $assignee): bool => (int) $assignee->id !== (int) $actor->id)) {
-            throw ValidationException::withMessages(['assignee_ids' => 'Karyawan hanya dapat membuat task untuk dirinya sendiri.']);
+            throw ValidationException::withMessages(['assignee_ids' => 'Karyawan hanya dapat membuat tugas untuk dirinya sendiri.']);
         }
     }
 
@@ -993,12 +1074,5 @@ class TaskController extends Controller
             'old_values' => $oldValues,
             'new_values' => $newValues,
         ]);
-    }
-
-    private function safeCsvValue(mixed $value): string
-    {
-        $value = (string) ($value ?? '');
-
-        return preg_match('/^[\s]*[=+\-@]/', $value) === 1 ? "'".$value : $value;
     }
 }

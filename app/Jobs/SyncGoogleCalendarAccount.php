@@ -46,7 +46,7 @@ class SyncGoogleCalendarAccount implements ShouldQueue
     public function failed(Throwable $exception): void
     {
         CalendarConnection::query()->where('user_id', $this->userId)->update([
-            'last_sync_error' => 'Google Calendar account sync failed.',
+            'last_sync_error' => 'Sinkronisasi akun Google Calendar gagal.',
         ]);
 
         Log::warning('Google Calendar account synchronization failed.', [

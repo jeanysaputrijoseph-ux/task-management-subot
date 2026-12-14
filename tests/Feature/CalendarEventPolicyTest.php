@@ -84,6 +84,21 @@ class CalendarEventPolicyTest extends TestCase
         $this->assertFalse(Gate::forUser($branchAdmin)->allows('delete', $crossBranchSharedEvent));
     }
 
+    public function test_branch_admin_can_view_shared_events_involving_members_of_their_branch(): void
+    {
+        $branch = $this->createTestBranch('Tasikmalaya');
+        $otherBranch = $this->createTestBranch('Garut');
+        $branchAdmin = User::factory()->create(['role' => 'branch_admin', 'branch_id' => $branch->id]);
+        $branchMember = User::factory()->create(['role' => 'staff', 'branch_id' => $branch->id]);
+        $otherMember = User::factory()->create(['role' => 'staff', 'branch_id' => $otherBranch->id]);
+        $involvingBranchMember = $this->createEvent($otherMember, $otherMember, $otherBranch->id, 'shared');
+        $involvingBranchMember->participants()->attach($branchMember);
+        $unrelatedEvent = $this->createEvent($otherMember, $otherMember, $otherBranch->id, 'shared');
+
+        $this->assertTrue(Gate::forUser($branchAdmin)->allows('view', $involvingBranchMember));
+        $this->assertFalse(Gate::forUser($branchAdmin)->allows('view', $unrelatedEvent));
+    }
+
     public function test_staff_can_manage_only_their_own_event_and_can_view_shared_events_for_them(): void
     {
         $branch = $this->createTestBranch('Cimahi');

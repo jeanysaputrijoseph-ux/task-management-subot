@@ -1,3 +1,16 @@
+@php
+    $profileUser = auth()->user();
+    $profileRoleLabel = match ($profileUser->role) {
+        'super_admin' => 'Admin Super',
+        'branch_admin' => 'Admin Cabang',
+        'staff' => 'Karyawan',
+        default => \Illuminate\Support\Str::title(str_replace('_', ' ', $profileUser->role)),
+    };
+
+    if (! $profileUser->isSuperAdmin() && $profileUser->branch?->name) {
+        $profileRoleLabel .= ' ['.$profileUser->branch->name.']';
+    }
+@endphp
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -5,7 +18,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#ffffff">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>@yield('title', 'Dashboard') - Sukarobot Task Management</title>
+    <meta name="tab-session-id" content="{{ request()->attributes->get('tab_session_id') }}">
+    <title>@yield('title', 'Dasbor') - Sukarobot Task Management</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
@@ -18,9 +32,9 @@
 </head>
 <body class="dashboard-body">
     <div class="app-shell" id="app-shell">
-        <aside class="sidebar" id="desktop-sidebar" aria-label="Sidebar dashboard">
+        <aside class="sidebar" id="desktop-sidebar" aria-label="Panel navigasi dasbor">
             <div class="sidebar__top">
-                <a class="brand brand--sidebar" href="{{ route('dashboard') }}" aria-label="Sukarobot Dashboard">
+                <a class="brand brand--sidebar" href="{{ route('dashboard') }}" aria-label="Dasbor Sukarobot">
                     <img class="brand__logo" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
                     <img class="brand__logo brand__logo--compact" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
                 </a>
@@ -34,14 +48,14 @@
                         @else
                             <span class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</span>
                         @endif
-                        <span class="sidebar__profile-copy"><strong>{{ auth()->user()->name }}</strong><small>{{ \Illuminate\Support\Str::title(str_replace('_', ' ', auth()->user()->role)) }}</small></span>
+                        <span class="sidebar__profile-copy"><strong>{{ auth()->user()->name }}</strong><small>{{ $profileRoleLabel }}</small></span>
                         <span class="material-symbols-outlined sidebar-profile-menu__chevron" aria-hidden="true">expand_more</span>
                     </summary>
                     <div class="sidebar-profile-menu__content">
-                        <a href="{{ route('profile.edit') }}"><span class="material-symbols-outlined" aria-hidden="true">person</span>Profile</a>
+                        <a href="{{ route('profile.edit') }}"><span class="material-symbols-outlined" aria-hidden="true">person</span>Profil</a>
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf
-                            <button type="submit"><span class="material-symbols-outlined" aria-hidden="true">logout</span>Logout</button>
+                            <button type="submit"><span class="material-symbols-outlined" aria-hidden="true">logout</span>Keluar</button>
                         </form>
                     </div>
                 </details>
@@ -69,14 +83,14 @@
                     @else
                         <span class="profile-avatar" aria-hidden="true">{{ \Illuminate\Support\Str::upper(\Illuminate\Support\Str::substr(auth()->user()->name, 0, 1)) }}</span>
                     @endif
-                    <span class="sidebar__profile-copy"><strong>{{ auth()->user()->name }}</strong><small>{{ \Illuminate\Support\Str::title(str_replace('_', ' ', auth()->user()->role)) }}</small></span>
+                    <span class="sidebar__profile-copy"><strong>{{ auth()->user()->name }}</strong><small>{{ $profileRoleLabel }}</small></span>
                     <span class="material-symbols-outlined sidebar-profile-menu__chevron" aria-hidden="true">expand_more</span>
                 </summary>
                 <div class="sidebar-profile-menu__content">
-                    <a href="{{ route('profile.edit') }}"><span class="material-symbols-outlined" aria-hidden="true">person</span>Profile</a>
+                    <a href="{{ route('profile.edit') }}"><span class="material-symbols-outlined" aria-hidden="true">person</span>Profil</a>
                     <form method="POST" action="{{ route('logout') }}">
                         @csrf
-                        <button type="submit"><span class="material-symbols-outlined" aria-hidden="true">logout</span>Logout</button>
+                        <button type="submit"><span class="material-symbols-outlined" aria-hidden="true">logout</span>Keluar</button>
                     </form>
                 </div>
             </details>
@@ -95,10 +109,10 @@
                         <span class="material-symbols-outlined" aria-hidden="true">home</span>
                         <span>/</span>
                         @if (request()->routeIs('branches.*'))
-                            <a href="{{ route('branches.index') }}">Branch Management</a>
+                            <a href="{{ route('branches.index') }}">Manajemen Cabang</a>
                             <span>/</span>
                             @if (request()->routeIs('branches.index'))
-                                <span>Dashboard</span>
+                                <span>Dasbor</span>
                             @elseif (request()->routeIs('branches.create'))
                                 <span>Tambah Cabang</span>
                             @elseif (($breadcrumbBranch = request()->route('branch')) instanceof \App\Models\Branch)
@@ -107,18 +121,18 @@
                                 @if (request()->routeIs('branches.show'))
                                     @php
                                         $branchTabLabels = [
-                                            'overview' => 'Overview',
-                                            'members' => 'Members',
-                                            'divisions' => 'Divisions',
-                                            'tasks' => 'Tasks',
-                                            'activities' => 'Activities',
+                                            'overview' => 'Ikhtisar',
+                                            'members' => 'Anggota',
+                                            'divisions' => 'Divisi',
+                                            'tasks' => 'Tugas',
+                                            'activities' => 'Aktivitas',
                                         ];
                                     @endphp
-                                    <span>{{ $branchTabLabels[request()->query('tab', 'overview')] ?? 'Overview' }}</span>
+                                    <span>{{ $branchTabLabels[request()->query('tab', 'overview')] ?? 'Ikhtisar' }}</span>
                                 @elseif (request()->routeIs('branches.schedule'))
                                     <span>Jadwal</span>
                                 @elseif (request()->routeIs('branches.divisions.*'))
-                                    <span>{{ request()->routeIs('branches.divisions.create') ? 'Tambah Divisi' : (request()->routeIs('branches.divisions.edit') ? 'Ubah Divisi' : 'Divisions') }}</span>
+                                    <span>{{ request()->routeIs('branches.divisions.create') ? 'Tambah Divisi' : (request()->routeIs('branches.divisions.edit') ? 'Ubah Divisi' : 'Divisi') }}</span>
                                 @else
                                     <span>{{ request()->routeIs('branches.edit') ? 'Ubah Cabang' : 'Detail Cabang' }}</span>
                                 @endif
@@ -128,15 +142,15 @@
                         @elseif (request()->routeIs('schedule.*'))
                             <span>Jadwal</span>
                         @elseif (request()->routeIs('reports.*'))
-                            <span>Reports &amp; Analytics</span>
+                            <span>Laporan &amp; Analitik</span>
                         @elseif (request()->routeIs('audit-trail.*'))
-                            <span>Audit Trail</span>
+                            <span>Riwayat Audit</span>
                         @elseif (request()->routeIs('users.*'))
                             <span>Manajemen Pengguna</span>
                         @elseif (request()->routeIs('settings.*'))
                             <span>Pengaturan</span>
                         @else
-                            <span>Dashboard</span>
+                            <span>Dasbor</span>
                         @endif
                     </div>
                 </div>

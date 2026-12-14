@@ -28,20 +28,26 @@ class CalendarEventControllerTest extends TestCase
             ->assertSee('Jadwal')
             ->assertSee('Buat Jadwal')
             ->assertSee('Peserta (opsional)')
-            ->assertSee('Cari nama, username, atau cabang')
+            ->assertSee('Cari nama atau nama pengguna')
             ->assertSee('15 menit')
             ->assertSee('30 menit')
             ->assertSee('1 jam')
             ->assertSee('Jenis Jadwal')
-            ->assertSee('Deadline Task')
+            ->assertSee('Tenggat Tugas')
             ->assertSee('Filter lainnya')
             ->assertSee('Status Sinkronisasi Google Calendar')
             ->assertSee('Pembuat Jadwal')
             ->assertSee('Tanggal mulai')
             ->assertSee('Tanggal akhir')
-            ->assertSee('Reset Filter')
+            ->assertSee('Atur Ulang Filter')
+            ->assertSee('data-select-all-branches-label', false)
+            ->assertSee('Pilih semua')
+            ->assertSee('name="branch_ids[]"', false)
             ->assertSee('schedule-participant-filter-search', false)
-            ->assertSee('Cari peserta atau username')
+            ->assertSee('Cari peserta atau nama pengguna')
+            ->assertSee('role="combobox"', false)
+            ->assertSee('aria-expanded="false"', false)
+            ->assertDontSee('<details class="schedule-multi-select" id="schedule-participant-filter">', false)
             ->assertSee('schedule-creator-filter-search', false)
             ->assertSee('schedule-more-filter-count', false)
             ->assertSee('schedule-active-filters', false)
@@ -148,6 +154,168 @@ class CalendarEventControllerTest extends TestCase
             ]))
             ->assertOk()
             ->assertJsonCount(2, 'data');
+    }
+
+    public function test_schedule_events_are_visible_in_each_selected_branch(): void
+    {
+        $this->travelTo(Carbon::parse('2026-06-15 09:00:00'));
+
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        $firstBranch = $this->createTestBranch('Bandung');
+        $secondBranch = $this->createTestBranch('Garut');
+        $firstBranchAdmin = User::factory()->create(['role' => 'branch_admin', 'branch_id' => $firstBranch->id]);
+        $secondBranchAdmin = User::factory()->create(['role' => 'branch_admin', 'branch_id' => $secondBranch->id]);
+        $startsAt = now()->addDay()->setTime(10, 0);
+        $created = $this->actingAs($superAdmin)->postJson(route('schedule.events.store'), [
+            'title' => 'Jadwal lintas cabang',
+            'event_type' => 'meeting',
+            'is_all_day' => false,
+            'starts_at' => $startsAt->format('Y-m-d\TH:i'),
+            'ends_at' => $startsAt->copy()->addHour()->format('Y-m-d\TH:i'),
+            'timezone' => 'Asia/Jakarta',
+            'participant_ids' => [],
+            'branch_ids' => [$firstBranch->id, $secondBranch->id],
+            'is_all_branches' => false,
+        ])
+            ->assertCreated()
+            ->assertJsonPath('event.is_all_branches', false);
+        $actualBranchIds = $created->json('event.branch_ids');
+        $expectedBranchIds = [$firstBranch->id, $secondBranch->id];
+        sort($actualBranchIds);
+        sort($expectedBranchIds);
+        $this->assertSame($expectedBranchIds, $actualBranchIds);
+        $eventId = $created->json('event.id');
+        $event = CalendarEvent::query()->findOrFail($eventId);
+
+        $this->assertDatabaseHas('calendar_event_branch', [
+            'calendar_event_id' => $event->id,
+            'branch_id' => $firstBranch->id,
+        ]);
+        $this->assertDatabaseHas('calendar_event_branch', [
+            'calendar_event_id' => $event->id,
+            'branch_id' => $secondBranch->id,
+        ]);
+
+        $this->actingAs($firstBranchAdmin)
+            ->getJson(route('schedule.events.index', [
+                'branch_context_id' => $firstBranch->id,
+                'start' => $startsAt->toDateString(),
+                'end' => $startsAt->toDateString(),
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.0.title', 'Jadwal lintas cabang');
+
+        $this->actingAs($secondBranchAdmin)
+            ->getJson(route('schedule.events.index', [
+                'branch_context_id' => $secondBranch->id,
+                'start' => $startsAt->toDateString(),
+                'end' => $startsAt->toDateString(),
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.0.title', 'Jadwal lintas cabang');
+    }
+
+    public function test_updating_schedule_replaces_its_selected_branches(): void
+    {
+        $this->travelTo(Carbon::parse('2026-06-15 09:00:00'));
+
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        $firstBranch = $this->createTestBranch('Bandung');
+        $secondBranch = $this->createTestBranch('Garut');
+        $startsAt = now()->addDay()->setTime(10, 0);
+        $payload = [
+            'title' => 'Jadwal lintas cabang',
+            'event_type' => 'meeting',
+            'is_all_day' => false,
+            'starts_at' => $startsAt->format('Y-m-d\TH:i'),
+            'ends_at' => $startsAt->copy()->addHour()->format('Y-m-d\TH:i'),
+            'timezone' => 'Asia/Jakarta',
+            'participant_ids' => [],
+            'branch_ids' => [$firstBranch->id, $secondBranch->id],
+            'is_all_branches' => false,
+        ];
+        $created = $this->actingAs($superAdmin)
+            ->postJson(route('schedule.events.store'), $payload)
+            ->assertCreated();
+        $event = CalendarEvent::query()->findOrFail($created->json('event.id'));
+
+        $this->actingAs($superAdmin)
+            ->putJson(route('schedule.events.update', $event), array_replace($payload, [
+                'branch_ids' => [$secondBranch->id],
+            ]))
+            ->assertOk()
+            ->assertJsonPath('event.branch_ids', [$secondBranch->id]);
+
+        $this->assertDatabaseMissing('calendar_event_branch', [
+            'calendar_event_id' => $event->id,
+            'branch_id' => $firstBranch->id,
+        ]);
+        $this->assertDatabaseHas('calendar_event_branch', [
+            'calendar_event_id' => $event->id,
+            'branch_id' => $secondBranch->id,
+        ]);
+    }
+
+    public function test_schedule_events_assigned_to_all_branches_are_visible_in_branch_contexts(): void
+    {
+        $this->travelTo(Carbon::parse('2026-06-15 09:00:00'));
+
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        $firstBranch = $this->createTestBranch('Bandung');
+        $secondBranch = $this->createTestBranch('Garut');
+        $firstBranchAdmin = User::factory()->create(['role' => 'branch_admin', 'branch_id' => $firstBranch->id]);
+        $secondBranchAdmin = User::factory()->create(['role' => 'branch_admin', 'branch_id' => $secondBranch->id]);
+        $startsAt = now()->addDay()->setTime(10, 0);
+
+        $created = $this->actingAs($superAdmin)->postJson(route('schedule.events.store'), [
+            'title' => 'Jadwal semua cabang',
+            'event_type' => 'meeting',
+            'is_all_day' => false,
+            'starts_at' => $startsAt->format('Y-m-d\TH:i'),
+            'ends_at' => $startsAt->copy()->addHour()->format('Y-m-d\TH:i'),
+            'timezone' => 'Asia/Jakarta',
+            'participant_ids' => [],
+            'branch_ids' => [$firstBranch->id],
+            'is_all_branches' => true,
+        ])->assertCreated()
+            ->assertJsonPath('event.is_all_branches', true)
+            ->assertJsonPath('event.branch_id', null)
+            ->assertJsonPath('event.branch_ids', []);
+        $event = CalendarEvent::query()->findOrFail($created->json('event.id'));
+        $futureBranch = $this->createTestBranch('Jakarta');
+        $futureBranchAdmin = User::factory()->create([
+            'role' => 'branch_admin',
+            'branch_id' => $futureBranch->id,
+        ]);
+
+        $this->assertSame(0, $event->branches()->count());
+
+        $this->actingAs($firstBranchAdmin)
+            ->getJson(route('schedule.events.index', [
+                'branch_context_id' => $firstBranch->id,
+                'start' => $startsAt->toDateString(),
+                'end' => $startsAt->toDateString(),
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.0.title', 'Jadwal semua cabang');
+
+        $this->actingAs($secondBranchAdmin)
+            ->getJson(route('schedule.events.index', [
+                'branch_context_id' => $secondBranch->id,
+                'start' => $startsAt->toDateString(),
+                'end' => $startsAt->toDateString(),
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.0.title', 'Jadwal semua cabang');
+
+        $this->actingAs($futureBranchAdmin)
+            ->getJson(route('schedule.events.index', [
+                'branch_context_id' => $futureBranch->id,
+                'start' => $startsAt->toDateString(),
+                'end' => $startsAt->toDateString(),
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.0.title', 'Jadwal semua cabang');
     }
 
     public function test_schedule_type_filter_returns_each_event_type_and_task_deadline(): void
@@ -431,6 +599,78 @@ class CalendarEventControllerTest extends TestCase
         ]))
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['participant_ids']);
+    }
+
+    public function test_schedule_list_shows_events_for_each_role_only_by_branch_or_involvement(): void
+    {
+        $branch = $this->createTestBranch('Bandung');
+        $otherBranch = $this->createTestBranch('Garut');
+        $branchAdmin = User::factory()->create(['role' => 'branch_admin', 'branch_id' => $branch->id]);
+        $branchMember = User::factory()->create(['role' => 'staff', 'branch_id' => $branch->id]);
+        $branchPeer = User::factory()->create(['role' => 'staff', 'branch_id' => $branch->id]);
+        $otherBranchMember = User::factory()->create(['role' => 'staff', 'branch_id' => $otherBranch->id]);
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        $start = now()->addDay()->setTime(10, 0);
+        $createEvent = function (
+            string $title,
+            User $owner,
+            int $branchId,
+            string $visibility,
+            array $participantIds = [],
+        ) use ($start): CalendarEvent {
+            $event = CalendarEvent::query()->create([
+                'created_by' => $owner->id,
+                'owner_id' => $owner->id,
+                'branch_id' => $branchId,
+                'source' => 'manual',
+                'event_type' => 'meeting',
+                'visibility' => $visibility,
+                'title' => $title,
+                'starts_at' => $start,
+                'ends_at' => $start->copy()->addHour(),
+                'timezone' => 'Asia/Jakarta',
+            ]);
+            $event->participants()->sync(array_values(array_unique([$owner->id, ...$participantIds])));
+
+            return $event;
+        };
+        $createEvent('Jadwal privat cabang sendiri', $branchPeer, $branch->id, 'private');
+        $createEvent('Jadwal bersama anggota cabang', $otherBranchMember, $otherBranch->id, 'shared', [$branchMember->id]);
+        $createEvent('Jadwal pribadi anggota di cabang lain', $branchMember, $otherBranch->id, 'private');
+        $createEvent('Jadwal cabang lain tanpa keterlibatan', $otherBranchMember, $otherBranch->id, 'shared');
+        $date = $start->toDateString();
+
+        $this->actingAs($branchAdmin)
+            ->getJson(route('schedule.events.index', ['start' => $date, 'end' => $date]))
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonFragment(['title' => 'Jadwal privat cabang sendiri'])
+            ->assertJsonFragment(['title' => 'Jadwal bersama anggota cabang'])
+            ->assertJsonMissing(['title' => 'Jadwal pribadi anggota di cabang lain'])
+            ->assertJsonMissing(['title' => 'Jadwal cabang lain tanpa keterlibatan']);
+
+        $this->getJson(route('schedule.events.index', [
+            'branch_context_id' => $branch->id,
+            'start' => $date,
+            'end' => $date,
+        ]))
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonFragment(['title' => 'Jadwal bersama anggota cabang']);
+
+        $this->actingAs($branchMember)
+            ->getJson(route('schedule.events.index', ['start' => $date, 'end' => $date]))
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonFragment(['title' => 'Jadwal bersama anggota cabang'])
+            ->assertJsonFragment(['title' => 'Jadwal pribadi anggota di cabang lain'])
+            ->assertJsonMissing(['title' => 'Jadwal privat cabang sendiri'])
+            ->assertJsonMissing(['title' => 'Jadwal cabang lain tanpa keterlibatan']);
+
+        $this->actingAs($superAdmin)
+            ->getJson(route('schedule.events.index', ['start' => $date, 'end' => $date]))
+            ->assertOk()
+            ->assertJsonCount(4, 'data');
     }
 
     public function test_sync_status_filter_uses_the_viewers_connection_and_event_sync_state(): void

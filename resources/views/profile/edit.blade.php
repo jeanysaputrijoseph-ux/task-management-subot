@@ -1,6 +1,6 @@
 @extends('layouts.dashboard')
 
-@section('title', 'Profile')
+@section('title', 'Profil')
 
 @section('content')
     <div class="dashboard-content profile-page">
@@ -9,14 +9,14 @@
         @endif
         @if ($errors->any())
             <div class="form-errors" role="alert">
-                <strong>Profile belum dapat diperbarui.</strong>
+                <strong>Profil belum dapat diperbarui.</strong>
                 <ul>@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
             </div>
         @endif
 
         <section class="welcome-card users-page__heading">
             <div class="welcome-card__copy">
-                <h1>Profile</h1>
+                <h1>Profil</h1>
                 <p class="welcome-card__meta"><span class="material-symbols-outlined" aria-hidden="true">account_circle</span>Kelola informasi akun Anda.</p>
             </div>
         </section>
@@ -26,7 +26,7 @@
                 <span class="profile-card__heading-icon material-symbols-outlined" aria-hidden="true">manage_accounts</span>
                 <div class="profile-card__heading-copy">
                     <h2 id="profile-form-title">Informasi Utama</h2>
-                    <p>Perbarui nama, username, email, dan foto profil. Role dan akses hanya dapat diubah administrator.</p>
+                    <p>Perbarui nama, nama pengguna, email, dan foto profil. Peran dan akses hanya dapat diubah administrator.</p>
                 </div>
             </div>
             <div class="profile-photo">
@@ -65,7 +65,7 @@
                         <input id="profile-name" name="name" value="{{ old('name', $user->name) }}" maxlength="80" required autocomplete="name">
                         @error('name')<small class="users-field-error">{{ $message }}</small>@enderror
                     </label>
-                    <label class="form-field" for="profile-username">Username
+                    <label class="form-field" for="profile-username">Nama Pengguna
                         <input id="profile-username" name="username" value="{{ old('username', $user->username) }}" maxlength="64" autocomplete="username">
                         @error('username')<small class="users-field-error">{{ $message }}</small>@enderror
                     </label>

@@ -4,15 +4,17 @@ namespace App\Http\Controllers;
 
 use App\Models\Branch;
 use App\Models\Division;
+use App\Models\TaskAssignee;
 use App\Models\TaskStatus;
 use App\Models\User;
 use App\Services\Reports\ReportsAnalyticsService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportsController extends Controller
 {
@@ -43,71 +45,52 @@ class ReportsController extends Controller
         ]);
     }
 
-    public function export(Request $request, ReportsAnalyticsService $reports): StreamedResponse
+    public function export(Request $request, ReportsAnalyticsService $reports): Response
     {
         $user = $request->user();
         $this->authorizeReports($user);
         $filters = $this->validatedFilters($request, $user);
         $query = $reports->detailedExportQuery($user, $filters);
+        $assignments = $query->get()->map(static function (TaskAssignee $assignment): array {
+            $isCompleted = $assignment->status?->progress === 'completed';
+            $onTime = $isCompleted && $assignment->completed_at && $assignment->completion_deadline_at
+                ? ($assignment->completed_at->lessThanOrEqualTo($assignment->completion_deadline_at) ? 'Tepat waktu' : 'Terlambat')
+                : 'Belum tersedia';
 
-        return response()->streamDownload(function () use ($query): void {
-            $output = fopen('php://output', 'wb');
-            if ($output === false) {
-                throw new \RuntimeException('Unable to open the report export stream.');
-            }
+            return [
+                'task' => $assignment->task?->title ?? 'Tugas tidak tersedia',
+                'creator' => $assignment->task?->creator?->name ?? 'Pengguna dihapus',
+                'created_at' => $assignment->task?->created_at?->locale('id')->translatedFormat('d M Y') ?? 'Belum tersedia',
+                'priority' => ['low' => 'Rendah', 'medium' => 'Sedang', 'high' => 'Tinggi'][$assignment->task?->priority ?? ''] ?? $assignment->task?->priority ?? 'Tidak tersedia',
+                'employee' => $assignment->user?->name ?? 'Pengguna dihapus',
+                'branch' => $assignment->branch?->name ?? 'Cabang tidak tersedia',
+                'division' => $assignment->division?->name ?? 'Divisi tidak tersedia',
+                'status' => $assignment->status?->name ?? 'Status tidak tersedia',
+                'deadline' => $assignment->deadline_at?->locale('id')->translatedFormat('d M Y H:i') ?? 'Belum ditentukan',
+                'completed_at' => $assignment->completed_at?->locale('id')->translatedFormat('d M Y H:i') ?? 'Belum tersedia',
+                'on_time' => $onTime,
+                'lifecycle' => match ($assignment->lifecycle_status) {
+                    'reassigned' => 'Dialihkan',
+                    'cancelled' => 'Dibatalkan',
+                    default => 'Aktif',
+                },
+                'cancellation_reason' => $assignment->cancellations->last()?->reason ?? '',
+                'reassigned_to' => $assignment->reassignments->last()?->newAssignee?->name ?? '',
+            ];
+        });
+        $period = $reports->resolvePeriod($filters);
+        $filterSummary = [
+            'Periode' => $period['start']->locale('id')->translatedFormat('d M Y')
+                .' – '.$period['end']->locale('id')->translatedFormat('d M Y'),
+            ...$this->reportExportFilterSummary($filters),
+        ];
 
-            fwrite($output, "\xEF\xBB\xBF");
-            fputcsv($output, [
-                'Task',
-                'Dibuat oleh',
-                'Tanggal dibuat',
-                'Prioritas',
-                'Karyawan',
-                'Cabang',
-                'Divisi',
-                'Status assignment',
-                'Deadline',
-                'Tanggal selesai',
-                'Ketepatan waktu',
-                'Lifecycle',
-                'Alasan pembatalan',
-                'Dialihkan kepada',
-            ], ',', '"', '');
-
-            $query->chunkById(500, function ($assignments) use ($output): void {
-                foreach ($assignments as $assignment) {
-                    $isCompleted = $assignment->status?->progress === 'completed';
-                    $onTime = $isCompleted && $assignment->completed_at && $assignment->completion_deadline_at
-                        ? ($assignment->completed_at->lessThanOrEqualTo($assignment->completion_deadline_at) ? 'Tepat waktu' : 'Terlambat')
-                        : 'Belum tersedia';
-                    $lifecycle = match ($assignment->lifecycle_status) {
-                        'reassigned' => 'Dialihkan',
-                        'cancelled' => 'Dibatalkan',
-                        default => 'Aktif',
-                    };
-                    $values = [
-                        $assignment->task?->title,
-                        $assignment->task?->creator?->name,
-                        $assignment->task?->created_at?->locale('id')->translatedFormat('d M Y'),
-                        ['low' => 'Rendah', 'medium' => 'Sedang', 'high' => 'Tinggi'][$assignment->task?->priority ?? ''] ?? $assignment->task?->priority,
-                        $assignment->user?->name ?? 'Pengguna dihapus',
-                        $assignment->branch?->name ?? 'Cabang tidak tersedia',
-                        $assignment->division?->name ?? 'Divisi tidak tersedia',
-                        $assignment->status?->name ?? 'Status tidak tersedia',
-                        $assignment->deadline_at?->locale('id')->translatedFormat('d M Y H:i') ?? 'Belum ditentukan',
-                        $assignment->completed_at?->locale('id')->translatedFormat('d M Y H:i') ?? 'Belum tersedia',
-                        $onTime,
-                        $lifecycle,
-                        $assignment->cancellations->last()?->reason,
-                        $assignment->reassignments->last()?->newAssignee?->name,
-                    ];
-
-                    fputcsv($output, array_map($this->safeCsvValue(...), $values), ',', '"', '');
-                }
-            });
-
-            fclose($output);
-        }, 'reports-analytics.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+        return Pdf::loadView('pdf.exports.reports', [
+            'reportTitle' => 'Laporan Manajemen Reports & Analytics',
+            'generatedAt' => now()->locale('id')->translatedFormat('d M Y H:i'),
+            'filterSummary' => $filterSummary,
+            'assignments' => $assignments,
+        ])->setPaper('a4', 'landscape')->download('reports-analytics.pdf');
     }
 
     /**
@@ -171,10 +154,35 @@ class ReportsController extends Controller
         abort_unless($user->isSuperAdmin() || $user->isBranchAdmin(), 403);
     }
 
-    private function safeCsvValue(mixed $value): string
+    private function reportExportFilterSummary(array $filters): array
     {
-        $value = (string) ($value ?? '');
+        $labels = [
+            'branch' => 'Cabang',
+            'division' => 'Divisi',
+            'task_q' => 'Pencarian tugas',
+            'task_employee' => 'Pencarian karyawan',
+            'task_id' => 'ID tugas',
+            'task_status' => 'Status tugas',
+            'task_priority' => 'Prioritas tugas',
+            'task_overdue' => 'Status tenggat',
+        ];
+        $values = [];
 
-        return preg_match('/^[\s]*[=+\-@]/', $value) === 1 ? "'".$value : $value;
+        foreach ($filters as $key => $value) {
+            if (! isset($labels[$key]) || $value === null || $value === '') {
+                continue;
+            }
+
+            $values[$labels[$key]] = match ($key) {
+                'branch' => Branch::query()->whereKey($value)->value('name') ?? 'ID '.$value,
+                'division' => Division::query()->whereKey($value)->value('name') ?? 'ID '.$value,
+                'task_status' => TaskStatus::query()->where('slug', $value)->value('name') ?? (string) $value,
+                'task_priority' => ['low' => 'Rendah', 'medium' => 'Sedang', 'high' => 'Tinggi'][$value] ?? (string) $value,
+                'task_overdue' => ['yes' => 'Terlambat', 'no' => 'Tidak terlambat'][$value] ?? (string) $value,
+                default => (string) $value,
+            };
+        }
+
+        return $values;
     }
 }

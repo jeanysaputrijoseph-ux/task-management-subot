@@ -43,7 +43,7 @@ class TaskAssignmentWorkflowService
                 $actor,
                 $assignment,
                 'task.assignment_deadline_updated',
-                'memperbarui deadline assignment untuk task '.$assignment->task->title,
+                'memperbarui tenggat waktu penugasan untuk tugas '.$assignment->task->title,
                 ['deadline_at' => $previousDeadline?->toIso8601String()],
                 ['deadline_at' => $deadline->toIso8601String()],
             );
@@ -93,7 +93,7 @@ class TaskAssignmentWorkflowService
                 ->where('lifecycle_status', 'active')
                 ->exists()) {
                 throw ValidationException::withMessages([
-                    'replacement_user_id' => 'Pengguna tersebut sudah memiliki assignment aktif pada task ini.',
+                    'replacement_user_id' => 'Pengguna tersebut sudah memiliki penugasan aktif pada tugas ini.',
                 ]);
             }
 
@@ -154,7 +154,7 @@ class TaskAssignmentWorkflowService
                 $actor,
                 $assignment,
                 'task.assignment_reassigned',
-                'mengalihkan assignment task '.$assignment->task->title,
+                'mengalihkan penugasan tugas '.$assignment->task->title,
                 ['assignee_id' => $assignment->user_id],
                 ['assignee_id' => $replacement->id, 'new_assignment_id' => $newAssignment->id],
             );
@@ -203,7 +203,7 @@ class TaskAssignmentWorkflowService
                 $actor,
                 $assignment,
                 'task.assignment_cancelled',
-                'membatalkan assignment task '.$assignment->task->title,
+                'membatalkan penugasan tugas '.$assignment->task->title,
                 ['lifecycle_status' => 'active'],
                 ['lifecycle_status' => 'cancelled', 'reason' => $reason],
             );

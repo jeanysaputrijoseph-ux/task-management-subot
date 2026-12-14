@@ -1,14 +1,66 @@
-const branchManagement = document.querySelector('[data-branch-management]');
-const branchDetailDialog = document.querySelector('#branch-detail-dialog');
+const branchStatusConfirmDialog = document.querySelector('#branch-status-confirm-dialog');
 
-if (branchManagement && branchDetailDialog) {
+if (branchStatusConfirmDialog) {
+    const branchStatusConfirmTitle = branchStatusConfirmDialog.querySelector('#branch-status-confirm-title');
+    const branchStatusConfirmMessage = branchStatusConfirmDialog.querySelector('#branch-status-confirm-message');
+    const branchStatusConfirmButton = branchStatusConfirmDialog.querySelector('[data-confirm-branch-status]');
+    let pendingBranchStatusForm = null;
+    let confirmedBranchStatusForm = null;
+
+    document.addEventListener('submit', (event) => {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-branch-status-confirm')) {
+            return;
+        }
+
+        if (form === confirmedBranchStatusForm) {
+            confirmedBranchStatusForm = null;
+            return;
+        }
+
+        event.preventDefault();
+        pendingBranchStatusForm = form;
+
+        const isDeactivation = form.dataset.nextStatus === 'inactive';
+        const branchName = form.dataset.branchName || 'cabang ini';
+        branchStatusConfirmTitle.textContent = isDeactivation ? 'Nonaktifkan cabang?' : 'Aktifkan cabang?';
+        branchStatusConfirmMessage.textContent = isDeactivation
+            ? `Cabang "${branchName}" akan dinonaktifkan. Anggota dan riwayat tugas tetap tersimpan.`
+            : `Cabang "${branchName}" akan diaktifkan kembali dan dapat digunakan lagi.`;
+        branchStatusConfirmButton.textContent = isDeactivation ? 'Ya, Nonaktifkan' : 'Ya, Aktifkan';
+        branchStatusConfirmButton.classList.toggle('button--danger', isDeactivation);
+        branchStatusConfirmButton.classList.toggle('button--teal', !isDeactivation);
+
+        if (!branchStatusConfirmDialog.open) {
+            branchStatusConfirmDialog.showModal();
+        }
+    });
+
+    branchStatusConfirmButton.addEventListener('click', () => {
+        if (!pendingBranchStatusForm) {
+            return;
+        }
+
+        const form = pendingBranchStatusForm;
+        pendingBranchStatusForm = null;
+        confirmedBranchStatusForm = form;
+        branchStatusConfirmDialog.close();
+        form.requestSubmit();
+    });
+}
+
+const branchManagement = document.querySelector('[data-branch-management]');
+const branchEditDialog = document.querySelector('#edit-branch-dialog');
+
+if (branchEditDialog?.dataset.openOnLoad === 'true') {
+    branchEditDialog.showModal();
+}
+
+if (branchManagement) {
     const branchFilters = branchManagement.querySelector('#branches-filter-form');
     const branchFilterProgress = branchManagement.querySelector('[data-branch-filter-progress]');
     const branchFilterError = branchManagement.querySelector('[data-branch-filter-error]');
-    const branchDetailHeader = document.querySelector('#branch-detail-dialog-header');
-    const branchDetailContent = document.querySelector('#branch-detail-dialog-content');
     let activeBranchFilterRequest = null;
-    let activeBranchDetailRequest = null;
     let branchSearchTimeout;
 
     async function loadFilteredBranches(requestUrl) {
@@ -28,7 +80,7 @@ if (branchManagement && branchDetailDialog) {
             });
 
             if (!response.ok) {
-                throw new Error(`Branch filter request failed with status ${response.status}.`);
+                throw new Error(`Permintaan filter cabang gagal (HTTP ${response.status}).`);
             }
 
             const responseDocument = new DOMParser().parseFromString(await response.text(), 'text/html');
@@ -37,7 +89,7 @@ if (branchManagement && branchDetailDialog) {
             const currentSummary = branchManagement.querySelector('.branches-filter-panel .task-filter-summary');
 
             if (!nextResults || !nextSummary || !currentResults || !currentSummary) {
-                throw new Error('The branch filter response did not contain the expected results.');
+                throw new Error('Hasil filter cabang tidak dapat ditampilkan.');
             }
 
             currentResults.replaceWith(nextResults);
@@ -106,119 +158,4 @@ if (branchManagement && branchDetailDialog) {
         });
     }
 
-    async function openBranchDetails(url) {
-        activeBranchDetailRequest?.abort();
-
-        const controller = new AbortController();
-        activeBranchDetailRequest = controller;
-        branchDetailHeader.replaceChildren();
-        branchDetailContent.innerHTML = '<div class="loading-state" role="status">Memuat detail cabang…</div>';
-        branchDetailDialog.showModal();
-
-        try {
-            const response = await fetch(url, {
-                headers: { 'X-Requested-With': 'XMLHttpRequest' },
-                signal: controller.signal,
-            });
-
-            if (!response.ok) {
-                throw new Error(`Branch detail request failed with status ${response.status}.`);
-            }
-
-            const responseDocument = new DOMParser().parseFromString(await response.text(), 'text/html');
-            const detailPage = responseDocument.querySelector('.branch-detail-page');
-            const sourceHeader = detailPage?.querySelector('.branches-page__heading');
-            const sourceTitle = sourceHeader?.querySelector('h1');
-            const sourceSummary = detailPage?.querySelector('.branches-summary-grid');
-            const sourceOverview = detailPage?.querySelector('.branch-overview-grid');
-
-            if (!sourceHeader || !sourceTitle || !sourceSummary || !sourceOverview) {
-                throw new Error('The branch detail response did not contain the expected detail content.');
-            }
-
-            const heading = document.createElement('div');
-            const title = document.createElement('h1');
-            title.id = 'branch-detail-dialog-title';
-            title.textContent = 'Branch Details';
-
-            const subtitle = document.createElement('p');
-            subtitle.textContent = sourceTitle.textContent.trim();
-            heading.append(title, subtitle);
-
-            const actions = document.createElement('div');
-            actions.className = 'task-detail-header-actions';
-
-            const sourceEditLink = sourceHeader.querySelector('.branch-header-actions a[href]');
-            if (sourceEditLink) {
-                const editLink = sourceEditLink.cloneNode(true);
-                const editIcon = editLink.querySelector('.material-symbols-outlined');
-                editLink.className = 'button button--primary-blue task-detail-header-action';
-                editLink.setAttribute('aria-label', 'Ubah Cabang');
-                editLink.title = 'Ubah Cabang';
-                if (editIcon) {
-                    editLink.replaceChildren(editIcon);
-                }
-                actions.append(editLink);
-            }
-
-            const closeButton = document.createElement('button');
-            closeButton.className = 'icon-button users-details-close task-detail-header-action';
-            closeButton.type = 'button';
-            closeButton.setAttribute('aria-label', 'Tutup detail cabang');
-            closeButton.dataset.closeDialog = '';
-            closeButton.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">close</span>';
-            actions.append(closeButton);
-
-            branchDetailDialog.setAttribute('aria-labelledby', title.id);
-            branchDetailHeader.replaceChildren(heading, actions);
-
-            const summary = sourceSummary.cloneNode(true);
-            const overview = sourceOverview.cloneNode(true);
-            overview.querySelector('.branch-section-heading > a[href*="/edit"]')?.remove();
-            branchDetailContent.replaceChildren(summary, overview);
-        } catch (error) {
-            if (error.name === 'AbortError') {
-                return;
-            }
-
-            console.error('Unable to load branch details.', error);
-            const message = document.createElement('p');
-            message.className = 'users-feedback users-feedback-errors';
-            message.setAttribute('role', 'alert');
-            message.textContent = 'Detail cabang gagal dimuat. Silakan coba buka halaman detail.';
-
-            const fallbackLink = document.createElement('a');
-            fallbackLink.className = 'button button--subtle';
-            fallbackLink.href = url;
-            fallbackLink.textContent = 'Buka halaman detail';
-            branchDetailContent.replaceChildren(message, fallbackLink);
-        } finally {
-            if (activeBranchDetailRequest === controller) {
-                activeBranchDetailRequest = null;
-            }
-        }
-    }
-
-    branchDetailDialog.addEventListener('close', () => {
-        activeBranchDetailRequest?.abort();
-        activeBranchDetailRequest = null;
-    });
-
-    branchManagement.addEventListener('click', (event) => {
-        const target = event.target instanceof Element
-            ? event.target.closest('[data-action="view-branch-details"]')
-            : null;
-
-        if (!(target instanceof HTMLButtonElement)) {
-            return;
-        }
-
-        const url = target.dataset.url;
-        if (!url) {
-            return;
-        }
-
-        event.preventDefault();
-        openBranchDetails(url);
-    });
 }

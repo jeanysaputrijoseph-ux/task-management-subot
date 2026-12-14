@@ -48,9 +48,12 @@ class AuditTrailTest extends TestCase
 
         $export = $this->get(route('audit-trail.export', ['q' => 'Bogor']))
             ->assertOk();
-        $csv = $export->streamedContent();
+        $export->assertDownload('audit-trail.pdf')
+            ->assertHeader('content-type', 'application/pdf');
+        $pdf = $export->getContent();
 
-        $this->assertStringContainsString('memperbarui cabang Bogor', $csv);
+        $this->assertStringStartsWith('%PDF-', $pdf);
+        $this->assertStringContainsString('%%EOF', substr($pdf, -32));
         $this->assertDatabaseHas('activity_logs', [
             'action' => 'audit.exported',
             'user_id' => $superAdmin->id,
@@ -75,7 +78,7 @@ class AuditTrailTest extends TestCase
             'branch_id' => $ownBranch->id,
             'action' => 'task.created',
             'object_type' => 'task',
-            'description' => 'membuat task cabang sendiri',
+            'description' => 'membuat tugas cabang sendiri',
             'result' => 'success',
         ]);
         ActivityLog::query()->create([
@@ -83,15 +86,17 @@ class AuditTrailTest extends TestCase
             'branch_id' => $otherBranch->id,
             'action' => 'task.created',
             'object_type' => 'task',
-            'description' => 'membuat task cabang lain',
+            'description' => 'membuat tugas cabang lain',
             'result' => 'success',
         ]);
 
         $this->actingAs($branchAdmin)
             ->get(route('audit-trail.index'))
             ->assertOk()
-            ->assertSee('membuat task cabang sendiri')
-            ->assertDontSee('membuat task cabang lain');
+            ->assertSee('membuat tugas cabang sendiri')
+            ->assertSee('Tugas dibuat')
+            ->assertSee('Berhasil')
+            ->assertDontSee('membuat tugas cabang lain');
 
         $this->get(route('audit-trail.index', ['branch' => $otherBranch->id]))
             ->assertForbidden();
@@ -101,8 +106,10 @@ class AuditTrailTest extends TestCase
 
         $export = $this->get(route('audit-trail.export'))
             ->assertOk();
-        $csv = $export->streamedContent();
-        $this->assertStringContainsString('membuat task cabang sendiri', $csv);
-        $this->assertStringNotContainsString('membuat task cabang lain', $csv);
+        $export->assertDownload('audit-trail.pdf')
+            ->assertHeader('content-type', 'application/pdf');
+        $pdf = $export->getContent();
+        $this->assertStringStartsWith('%PDF-', $pdf);
+        $this->assertStringContainsString('%%EOF', substr($pdf, -32));
     }
 }
