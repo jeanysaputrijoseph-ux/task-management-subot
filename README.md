@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Sukarobot Task Management
 
 Dashboard operasional Laravel dengan data task, pengguna, cabang, divisi, dan audit aktivitas yang tersimpan di database. Data contoh tidak dibuat otomatis.
@@ -32,3 +33,7 @@ Worker antrean diperlukan agar broadcast sampai ke browser; scheduler menjalanka
 ## Validasi
 
 Jalankan `php artisan test`.
+=======
+# Sukarobot-Task-Management
+Untuk internal Tim Sukarobot
+>>>>>>> 628cc3be06de93f82c5b34488bbf6d3cd20df526
