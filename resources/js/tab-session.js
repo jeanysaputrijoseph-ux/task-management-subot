@@ -6,6 +6,45 @@ if (tabId) {
         throw new Error('Server mengembalikan identitas sesi tab yang tidak valid.');
     }
 
+    function generateTabId() {
+        const bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+
+        return [...bytes]
+            .map((byte) => byte.toString(16).padStart(2, '0'))
+            .join('');
+    }
+
+    function relocateDuplicateTab() {
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab_id', generateTabId());
+        window.location.replace(url.href);
+    }
+
+    function detectDuplicateTab() {
+        if (!('BroadcastChannel' in window)) {
+            return;
+        }
+
+        const channel = new BroadcastChannel(`tab-session-${tabId}`);
+        let hasRelocated = false;
+
+        channel.addEventListener('message', (event) => {
+            if (event.data?.type === 'probe') {
+                channel.postMessage({ type: 'present' });
+                return;
+            }
+
+            if (event.data?.type === 'present' && !hasRelocated) {
+                hasRelocated = true;
+                channel.close();
+                relocateDuplicateTab();
+            }
+        });
+
+        channel.postMessage({ type: 'probe' });
+    }
+
     function withTabContext(value) {
         const url = new URL(value, window.location.href);
 
@@ -22,6 +61,8 @@ if (tabId) {
     if (currentUrl.href !== window.location.href) {
         window.history.replaceState(window.history.state, '', currentUrl.href);
     }
+
+    detectDuplicateTab();
 
     const originalFetch = window.fetch.bind(window);
     window.fetch = (input, init) => {
