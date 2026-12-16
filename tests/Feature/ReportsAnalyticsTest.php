@@ -243,6 +243,42 @@ class ReportsAnalyticsTest extends TestCase
         ]);
     }
 
+    public function test_super_admin_can_manage_a_completed_task_from_its_report_row(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $branch = $this->createTestBranch('Jakarta');
+        $division = $this->createTestDivision($branch, 'Operasional');
+        $assignment = $this->createAssignment($admin, $branch, $division, 'Task selesai yang perlu dikelola');
+        $completedStatus = TaskStatus::query()->where('progress', 'completed')->firstOrFail();
+        $assignment->update([
+            'task_status_id' => $completedStatus->id,
+            'completed_at' => now(),
+            'completion_deadline_at' => $assignment->deadline_at,
+        ]);
+        $assignment->task->update(['status' => 'completed']);
+
+        $this->actingAs($admin)
+            ->get(route('reports.index'))
+            ->assertOk()
+            ->assertSee('href="'.route('tasks.index', ['task' => $assignment->task_id]).'"', false)
+            ->assertDontSee(route('reports.assignments.deadline', $assignment), false);
+
+        $this->get(route('tasks.index', ['task' => $assignment->task_id]))
+            ->assertOk();
+
+        $this->getJson(route('tasks.data', ['task' => $assignment->task_id]))
+            ->assertOk()
+            ->assertJsonPath('tasks.0.id', $assignment->task_id);
+
+        $this->patchJson(route('tasks.update', $assignment->task), [
+            'title' => 'Task selesai berhasil dikelola',
+            'description' => 'Pembaruan oleh Super Admin',
+            'due_at' => now()->addDays(2)->format('Y-m-d\TH:i'),
+            'priority' => 'high',
+        ])->assertOk()
+            ->assertJsonPath('task.title', 'Task selesai berhasil dikelola');
+    }
+
     public function test_reassignment_and_cancellation_keep_lifecycle_history(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);

@@ -12,7 +12,7 @@
     }
 @endphp
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" @class(['dashboard-navigation-loading' => session('show_dashboard_loader')])>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -20,17 +20,44 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="tab-session-id" content="{{ request()->attributes->get('tab_session_id') }}">
     <title>@yield('title', 'Dasbor') - Sukarobot Task Management</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
     <script>
+        if (sessionStorage.getItem('dashboard-navigation-loading') === 'true') {
+            sessionStorage.removeItem('dashboard-navigation-loading');
+            document.documentElement.classList.add('dashboard-navigation-loading');
+        }
+
         if (localStorage.getItem('sidebar-collapsed') === 'true') {
             document.documentElement.classList.add('sidebar-collapsed');
         }
     </script>
+    <style>
+        #dashboard-load-screen {
+            position: fixed;
+            z-index: 10000;
+            inset: 0;
+            display: none;
+            place-content: center;
+            justify-items: center;
+            gap: 12px;
+            background: #fff;
+            color: #111827;
+            font: 500 14px/1.5 system-ui, sans-serif;
+        }
+
+        html.dashboard-navigation-loading #dashboard-load-screen {
+            display: grid;
+        }
+    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="dashboard-body">
+    <div class="dashboard-load-screen" id="dashboard-load-screen" role="status" aria-live="polite">
+        <span class="dashboard-load-screen__spinner" aria-hidden="true"></span>
+        <span>Menyiapkan halaman Anda…</span>
+    </div>
     <div class="app-shell" id="app-shell">
         <aside class="sidebar" id="desktop-sidebar" aria-label="Panel navigasi dasbor">
             <div class="sidebar__top">
@@ -183,7 +210,7 @@
                 </div>
             </header>
 
-            <main class="dashboard-main" id="dashboard">
+            <main class="dashboard-main" id="dashboard" @if (session('show_dashboard_loader')) aria-busy="true" @endif>
                 @yield('content')
             </main>
         </div>

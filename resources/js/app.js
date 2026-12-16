@@ -5,6 +5,45 @@ import './branch-management.js';
 import './notification-center.js';
 import { initializeTaskFormEnhancements } from './task-form.js';
 
+const dashboardLoadScreen = document.querySelector('#dashboard-load-screen');
+if (dashboardLoadScreen
+    && document.documentElement.classList.contains('dashboard-navigation-loading')) {
+    let isDismissed = false;
+    const main = document.querySelector('#dashboard');
+    if (document.documentElement.classList.contains('dashboard-navigation-loading')) {
+        main?.setAttribute('aria-busy', 'true');
+    }
+
+    const dismiss = () => {
+        if (isDismissed) return;
+        isDismissed = true;
+        window.clearTimeout(fallbackTimer);
+        document.documentElement.classList.remove('dashboard-navigation-loading');
+        if (main) main.setAttribute('aria-busy', 'false');
+    };
+    const fallbackTimer = window.setTimeout(dismiss, 8000);
+    const dismissWhenReady = () => {
+        const fontsReady = document.fonts?.ready ?? Promise.resolve();
+        fontsReady.then(() => {
+            window.requestAnimationFrame(() => window.requestAnimationFrame(dismiss));
+        });
+    };
+
+    if (document.readyState === 'complete') {
+        dismissWhenReady();
+    } else {
+        window.addEventListener('load', dismissWhenReady, { once: true });
+    }
+
+}
+
+window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+
+    document.documentElement.classList.remove('dashboard-navigation-loading');
+    document.querySelector('#dashboard')?.setAttribute('aria-busy', 'false');
+});
+
 const drawer = document.querySelector('#mobile-drawer');
 const drawerBackdrop = document.querySelector('#drawer-backdrop');
 const sidebarCollapseKey = 'sidebar-collapsed';
@@ -261,6 +300,27 @@ document.addEventListener('click', (event) => {
     const action = target?.closest('[data-action]')?.dataset.action;
     const navigationFlyoutToggle = target?.closest('.sidebar .navigation__branch-toggle');
     const navigationLink = target?.closest('.sidebar .navigation__link, .sidebar .navigation__branch-link');
+    const pageLink = target?.closest('a[href]');
+
+    if (pageLink instanceof HTMLAnchorElement
+        && !event.defaultPrevented
+        && event.button === 0
+        && !event.metaKey
+        && !event.ctrlKey
+        && !event.shiftKey
+        && !event.altKey
+        && !pageLink.hasAttribute('download')
+        && (!pageLink.target || pageLink.target === '_self')) {
+        const destination = new URL(pageLink.href, window.location.href);
+        const isDifferentPage = destination.pathname !== window.location.pathname
+            || destination.search !== window.location.search;
+
+        if (destination.origin === window.location.origin && isDifferentPage) {
+            sessionStorage.setItem('dashboard-navigation-loading', 'true');
+            document.documentElement.classList.add('dashboard-navigation-loading');
+            document.querySelector('#dashboard')?.setAttribute('aria-busy', 'true');
+        }
+    }
 
     if (navigationFlyoutToggle) {
         const selectedMenu = navigationFlyoutToggle.closest('[data-navigation-flyout]');

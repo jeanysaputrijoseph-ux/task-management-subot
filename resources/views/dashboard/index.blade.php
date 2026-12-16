@@ -247,11 +247,7 @@
 
             <div class="organization-stack">
                 <section class="card users-summary" aria-labelledby="users-summary-title">
-                    <x-dashboard.panel-heading icon="groups" title="Pengguna Terdaftar">
-                        @can('create', \App\Models\User::class)
-                            <a href="{{ route('users.index') }}" class="panel-icon-button" aria-label="Tambah pengguna"><span class="material-symbols-outlined" aria-hidden="true">person_add</span></a>
-                        @endcan
-                    </x-dashboard.panel-heading>
+                    <x-dashboard.panel-heading icon="groups" title="Pengguna Terdaftar" />
                     <strong class="summary-number">{{ number_format($dashboard['usersCount']) }}</strong>
                     <span class="summary-caption">Akun</span>
                     <div class="user-role-chips"><span>Admin Super: {{ $dashboard['superAdminCount'] }}</span><span>Admin Cabang: {{ $dashboard['branchAdminCount'] }}</span><span>Karyawan: {{ $dashboard['staffCount'] }}</span></div>

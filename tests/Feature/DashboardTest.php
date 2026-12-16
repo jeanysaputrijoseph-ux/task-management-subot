@@ -50,6 +50,11 @@ class DashboardTest extends TestCase
             ->assertSee('id="division-filter"', false)
             ->assertSee('<option value="custom"', false)
             ->assertSee('Simpan Tugas')
+            ->assertSee('Pengguna Terdaftar')
+            ->assertSee('Kelola Pengguna')
+            ->assertSee('href="'.route('users.index').'"', false)
+            ->assertDontSee('aria-label="Tambah pengguna"', false)
+            ->assertDontSee('person_add')
             ->assertSee('<span class="sidebar__profile-copy"><strong>Super Admin</strong><small>Admin Super</small></span>', false)
             ->assertSee('Belum ada tugas')
             ->assertDontSee('MOCK DATA')
@@ -209,9 +214,23 @@ class DashboardTest extends TestCase
         $this->post(route('login.store'), [
             'email' => $user->email,
             'password' => 'correct-password',
-        ])->assertRedirect(route('dashboard'));
+        ])
+            ->assertRedirect(route('dashboard'))
+            ->assertSessionHas('show_dashboard_loader', true);
 
         $this->assertAuthenticatedAs($user);
+
+        $this->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('class="dashboard-navigation-loading"', false)
+            ->assertDontSee('class="dashboard-load-screen__logo"', false)
+            ->assertSee('alt="Sukarobot Academy"', false)
+            ->assertSee('aria-busy="true"', false);
+
+        $this->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('class="dashboard-navigation-loading"', false)
+            ->assertDontSee('aria-busy="true"', false);
 
         $this->post(route('logout'))
             ->assertRedirect(route('login'));

@@ -444,7 +444,7 @@
                 <label class="reports-search"><span class="sr-only">Cari karyawan</span><input class="field-control" type="search" name="employee_q" value="{{ $filters['employee_q'] ?? '' }}" placeholder="Cari nama karyawan…"></label>
                 <label><span class="sr-only">Urutkan karyawan berdasarkan</span>
                     <select class="field-control" name="employee_sort">
-                        @foreach (['name' => 'Nama', 'total' => 'Total penugasan', 'completed' => 'Selesai', 'in_progress' => 'Sedang dikerjakan', 'not_started' => 'Belum dimulai', 'overdue' => 'Terlambat pada akhir periode'] as $sortKey => $sortLabel)
+                        @foreach (['name' => 'Status', 'total' => 'Total penugasan', 'completed' => 'Selesai', 'in_progress' => 'Sedang dikerjakan', 'not_started' => 'Belum dimulai', 'overdue' => 'Terlambat pada akhir periode'] as $sortKey => $sortLabel)
                             <option value="{{ $sortKey }}" @selected(($filters['employee_sort'] ?? 'name') === $sortKey)>{{ $sortLabel }}</option>
                         @endforeach
                     </select>
@@ -575,7 +575,9 @@
                                     @endif
                                 </td>
                                 <td>
-                                    @if ($assignment->lifecycle_status === 'active' && ! $isCompletedAssignment)
+                                    @if (auth()->user()->isSuperAdmin() && $assignment->task)
+                                        <a class="button button--outline-neutral" href="{{ route('tasks.index', ['task' => $assignment->task_id]) }}">Kelola</a>
+                                    @elseif ($assignment->lifecycle_status === 'active' && ! $isCompletedAssignment)
                                         <details class="reports-actions">
                                             <summary class="button button--outline-neutral">Kelola</summary>
                                             <div class="reports-actions__menu">

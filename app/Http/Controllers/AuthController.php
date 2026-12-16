@@ -63,7 +63,8 @@ class AuthController extends Controller
             'metadata' => ['ip_address' => $request->ip()],
         ]);
 
-        return redirect()->intended(route('dashboard'));
+        return redirect()->intended(route('dashboard'))
+            ->with('show_dashboard_loader', true);
     }
 
     public function destroy(Request $request): RedirectResponse
