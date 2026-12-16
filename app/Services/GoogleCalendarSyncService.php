@@ -615,7 +615,24 @@ class GoogleCalendarSyncService
             throw new RuntimeException('Koneksi Google Calendar telah kedaluwarsa dan tidak dapat diperbarui.');
         }
 
-        $tokens = $this->client->refreshAccessToken($connection->refresh_token);
+        try {
+            $tokens = $this->client->refreshAccessToken($connection->refresh_token);
+        } catch (RequestException $exception) {
+            if ($exception->response->status() === 400
+                && $exception->response->json('error') === 'invalid_grant') {
+                $connection->update([
+                    'last_sync_error' => 'Koneksi Google Calendar perlu dihubungkan kembali.',
+                ]);
+
+                throw new RuntimeException(
+                    'Koneksi Google Calendar perlu dihubungkan kembali.',
+                    previous: $exception,
+                );
+            }
+
+            throw $exception;
+        }
+
         $connection->update([
             'access_token' => $tokens['access_token'],
             'refresh_token' => $tokens['refresh_token'] ?? $connection->refresh_token,

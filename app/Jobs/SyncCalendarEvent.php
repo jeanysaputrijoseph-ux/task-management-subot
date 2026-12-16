@@ -46,16 +46,18 @@ class SyncCalendarEvent implements ShouldQueue
 
     public function failed(Throwable $exception): void
     {
+        $error = $exception->getMessage() ?: 'Sinkronisasi acara Google Calendar gagal.';
+
         CalendarEventSync::query()
             ->where('calendar_event_id', $this->eventId)
             ->where('user_id', $this->userId)
             ->update([
                 'sync_status' => 'failed',
-                'last_sync_error' => 'Sinkronisasi acara Google Calendar gagal.',
+                'last_sync_error' => $error,
             ]);
 
         CalendarConnection::query()->where('user_id', $this->userId)->update([
-            'last_sync_error' => 'Sinkronisasi acara Google Calendar gagal.',
+            'last_sync_error' => $error,
         ]);
 
         Log::warning('Google Calendar event synchronization failed.', [

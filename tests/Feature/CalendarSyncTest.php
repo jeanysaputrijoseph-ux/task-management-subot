@@ -12,11 +12,58 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use RuntimeException;
 use Tests\TestCase;
 
 class CalendarSyncTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_revoked_google_refresh_token_marks_the_connection_for_reconnection(): void
+    {
+        $user = User::factory()->create(['role' => 'super_admin']);
+        $connection = CalendarConnection::query()->create([
+            'user_id' => $user->id,
+            'google_id' => 'google-account-revoked',
+            'email' => 'revoked@example.com',
+            'access_token' => 'expired-access-token',
+            'refresh_token' => 'revoked-refresh-token',
+            'expires_at' => now()->subMinute(),
+        ]);
+        $event = CalendarEvent::query()->create([
+            'created_by' => $user->id,
+            'owner_id' => $user->id,
+            'source' => 'manual',
+            'visibility' => 'private',
+            'title' => 'Jadwal dengan token dicabut',
+            'starts_at' => now()->addDay(),
+            'ends_at' => now()->addDay()->addHour(),
+            'timezone' => 'Asia/Jakarta',
+        ]);
+        $event->participants()->attach($user);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://oauth2.googleapis.com/token' => Http::response([
+                'error' => 'invalid_grant',
+                'error_description' => 'Token has been expired or revoked.',
+            ], 400),
+        ]);
+
+        try {
+            app(GoogleCalendarSyncService::class)->syncEvent($event->id, $user->id);
+            $this->fail('Sinkronisasi harus gagal ketika refresh token telah dicabut.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame(
+                'Koneksi Google Calendar perlu dihubungkan kembali.',
+                $exception->getMessage(),
+            );
+        }
+
+        $this->assertSame(
+            'Koneksi Google Calendar perlu dihubungkan kembali.',
+            $connection->fresh()->last_sync_error,
+        );
+    }
 
     public function test_creating_a_schedule_for_a_connected_user_syncs_it_to_google_calendar(): void
     {
