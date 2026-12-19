@@ -121,7 +121,12 @@ class TaskManagementPageTest extends TestCase
         $this->actingAs($admin)
             ->get(route('settings.index'))
             ->assertOk()
-            ->assertSee('Tambah status kustom')
+            ->assertSee('Tambah Status Kustom')
+            ->assertSee('data-dialog="create-task-status-dialog"', false)
+            ->assertSee('id="create-task-status-dialog"', false)
+            ->assertSee('Belum Dimulai')
+            ->assertSee('Sedang Dikerjakan')
+            ->assertSee('Selesai')
             ->assertSee('Belum Dikerjakan')
             ->assertSee('aria-label="Aksi status Belum Dikerjakan"', false)
             ->assertSee('more_vert', false)
@@ -131,11 +136,12 @@ class TaskManagementPageTest extends TestCase
             ->assertSee('class="settings-status__badge"', false)
             ->assertSee('--status-color: #64748b', false)
             ->assertDontSee('Kelompok progres')
-            ->assertDontSee('id="task-status-progress"', false);
+            ->assertSee('id="task-status-progress"', false);
 
         $this->post(route('tasks.statuses.store'), [
             'name' => 'Quality Review',
             'color' => '#1d4ed8',
+            'progress' => 'todo',
         ])->assertRedirect(route('settings.index'));
 
         $this->assertDatabaseHas('task_statuses', [
@@ -148,6 +154,7 @@ class TaskManagementPageTest extends TestCase
         $this->from(route('settings.index'))
             ->post(route('tasks.statuses.store'), [
                 'name' => 'Overdue',
+                'progress' => 'todo',
             ])
             ->assertSessionHasErrors('name');
     }
@@ -161,7 +168,7 @@ class TaskManagementPageTest extends TestCase
             ->assertOk()
             ->assertSee(route('settings.index'), false)
             ->assertSee('Belum terhubung')
-            ->assertDontSee('Tambah status kustom');
+            ->assertDontSee('create-task-status-dialog');
 
         $this->post(route('tasks.statuses.store'), [
             'name' => 'Branch Status',
@@ -181,10 +188,10 @@ class TaskManagementPageTest extends TestCase
             ->assertSee('settings-google-calendar__badge is-disconnected', false)
             ->assertSee('google-calendar-connect-button', false)
             ->assertSee('calendar_month', false)
-            ->assertSee('Sinkronkan jadwal Sukarobot agar agenda mudah dipantau di Google Calendar.')
+            ->assertSee('Hubungkan akun untuk menyinkronkan jadwal dua arah.')
             ->assertSee('Hubungkan Google Calendar')
             ->assertSee(route('schedule.google.connect', ['return_to' => 'settings']))
-            ->assertDontSee('Tambah status kustom');
+            ->assertDontSee('create-task-status-dialog');
 
         CalendarConnection::query()->create([
             'user_id' => $user->id,
@@ -207,11 +214,11 @@ class TaskManagementPageTest extends TestCase
             ->assertSee('Terhubung')
             ->assertSee('settings-google-calendar__badge is-connected', false)
             ->assertSee('owned-calendar@example.com')
-            ->assertSee('Sinkron terakhir')
+            ->assertSee('Sinkronisasi terakhir')
             ->assertSee('Sinkronkan sekarang')
             ->assertSee('Putuskan koneksi')
             ->assertDontSee('other-calendar@example.com')
-            ->assertDontSee('Tambah status kustom');
+            ->assertDontSee('create-task-status-dialog');
     }
 
     public function test_custom_status_rejects_an_invalid_hex_color(): void
@@ -236,10 +243,11 @@ class TaskManagementPageTest extends TestCase
         $completedStatus = TaskStatus::query()->where('slug', 'completed')->firstOrFail();
 
         $this->actingAs($admin)
+            ->from(route('settings.index'))
             ->put(route('tasks.statuses.update', $todoStatus), [
                 'name' => 'Belum Dimulai',
                 'color' => '#dc2626',
-                'progress' => 'completed',
+                'progress' => 'todo',
             ])
             ->assertRedirect(route('settings.index'));
 
@@ -1221,6 +1229,7 @@ class TaskManagementPageTest extends TestCase
         $statusResponse = $this->actingAs($admin)->postJson(route('tasks.statuses.store'), [
             'name' => 'Quality Review',
             'slug' => 'quality-review',
+            'progress' => 'todo',
         ])->assertCreated();
         $statusResponse->assertJsonPath('status.progress', 'todo');
         $statusResponse->assertJsonPath('status.color', '#8b5cf6');

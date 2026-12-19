@@ -55,7 +55,7 @@
     if (! auth()->user()->isSuperAdmin() && ! auth()->user()->isBranchAdmin()) {
         $groups[2]['items'] = array_values(array_filter(
             $groups[2]['items'],
-            fn (array $item): bool => ! in_array($item['label'], ['Laporan & Analitik', 'Riwayat Audit'], true),
+            fn (array $item): bool => $item['label'] !== 'Riwayat Audit',
         ));
     }
 

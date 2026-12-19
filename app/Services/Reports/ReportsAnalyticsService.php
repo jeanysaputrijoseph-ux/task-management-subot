@@ -3,6 +3,7 @@
 namespace App\Services\Reports;
 
 use App\Models\Branch;
+use App\Models\Division;
 use App\Models\TaskAssignee;
 use App\Models\TaskAssigneeCancellation;
 use App\Models\TaskAssigneeDeadlineHistory;
@@ -12,7 +13,6 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Query\Builder as QueryBuilder;
-use Illuminate\Database\Query\JoinClause;
 use Illuminate\Pagination\LengthAwarePaginator as LengthAwarePaginatorInstance;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -30,36 +30,57 @@ class ReportsAnalyticsService
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
      */
-    public function build(User $user, array $filters): array
+    public function build(User $user, array $filters, bool $forExport = false): array
     {
         $period = $this->resolvePeriod($filters);
         $comparisonPeriod = $this->resolveComparisonPeriod($filters, $period);
         $baseAssignments = $this->baseAssignments($user, $filters);
         $trackingStartedAt = $this->trackingStartedAt();
-        $historyAvailable = $trackingStartedAt === null
-            || $period['start']->greaterThanOrEqualTo($trackingStartedAt);
-        $stateAtPeriodEndAvailable = $trackingStartedAt === null
-            || $period['end']->greaterThanOrEqualTo($trackingStartedAt);
-        $summary = $this->summary($baseAssignments, $period, $historyAvailable, $stateAtPeriodEndAvailable);
+        $historyAvailable = $trackingStartedAt !== null
+            && $period['start']->greaterThanOrEqualTo($trackingStartedAt);
+        $stateAtPeriodEndAvailable = $historyAvailable;
+        $summary = $this->summary($baseAssignments, $period, $historyAvailable);
         $trend = $this->trend($user, $filters, $period, $historyAvailable);
         $distribution = $this->statusDistribution($baseAssignments, $period, $stateAtPeriodEndAvailable);
-        $branchPerformance = $this->branchPerformance(
-            $user,
-            $filters,
-            $baseAssignments,
-            $period,
-            $stateAtPeriodEndAvailable,
-            $historyAvailable,
-        );
+        $branchComparison = $user->role === 'staff'
+            ? collect()
+            : $this->branchPerformance(
+                $user,
+                $filters,
+                $baseAssignments,
+                $period,
+                $historyAvailable,
+                $historyAvailable,
+            );
+        $branchPerformance = $forExport
+            ? $branchComparison
+            : $this->paginateBranchPerformance($branchComparison, $filters);
+        $divisionPerformance = $user->role === 'staff'
+            ? collect()
+            : $this->divisionPerformance(
+                $user,
+                $filters,
+                $baseAssignments,
+                $period,
+                $historyAvailable,
+                $historyAvailable,
+                ! $forExport,
+            );
         $employeePerformance = $this->employeePerformance(
             $user,
             $filters,
             $baseAssignments,
             $period,
-            $stateAtPeriodEndAvailable,
             $historyAvailable,
+            $historyAvailable,
+            ! $forExport,
         );
-        $assignments = $this->detailedAssignments($filters, $baseAssignments, $period);
+        $assignments = $historyAvailable
+            ? $this->detailedAssignments($filters, $baseAssignments, $period)
+            : new LengthAwarePaginatorInstance([], 0, (int) ($filters['assignment_per_page'] ?? 6), 1, [
+                'path' => LengthAwarePaginatorInstance::resolveCurrentPath(),
+                'pageName' => 'assignment_page',
+            ]);
         $comparison = $this->comparison(
             $baseAssignments,
             $period,
@@ -80,6 +101,8 @@ class ReportsAnalyticsService
             'distributionTotal' => $distribution['total'],
             'distributionStyle' => $this->distributionStyle($distribution['categories']),
             'branchPerformance' => $branchPerformance,
+            'branchComparison' => $branchComparison,
+            'divisionPerformance' => $divisionPerformance,
             'employeePerformance' => $employeePerformance,
             'assignments' => $assignments,
             'reassignmentTargets' => $reassignmentTargets,
@@ -174,11 +197,17 @@ class ReportsAnalyticsService
     {
         return TaskAssignee::query()
             ->whereNotNull('task_assignees.user_id')
-            ->whereNotNull('task_assignees.branch_id')
-            ->whereHas('task', fn (Builder $tasks): Builder => $tasks->where('personal', false))
+            ->when($user->role !== 'staff', fn (Builder $query): Builder => $query->whereNotNull('task_assignees.branch_id'))
+            ->whereHas('task', fn (Builder $tasks): Builder => $tasks
+                ->when($user->role !== 'staff', fn (Builder $query): Builder => $query->where('personal', false)))
+            ->when($user->role === 'staff', fn (Builder $query): Builder => $query->where(function (Builder $assignments) use ($user): void {
+                $assignments->where('task_assignees.user_id', $user->id)
+                    ->orWhereHas('task', fn (Builder $tasks): Builder => $tasks->where('created_by', $user->id));
+            }))
             ->when($user->isBranchAdmin(), fn (Builder $query): Builder => $query->where('task_assignees.branch_id', $user->branch_id ?? 0))
             ->when(isset($filters['branch']), fn (Builder $query): Builder => $query->where('task_assignees.branch_id', $filters['branch']))
-            ->when(isset($filters['division']), fn (Builder $query): Builder => $query->where('task_assignees.division_id', $filters['division']));
+            ->when(isset($filters['division']), fn (Builder $query): Builder => $query->where('task_assignees.division_id', $filters['division']))
+            ->when(isset($filters['employee']), fn (Builder $query): Builder => $query->where('task_assignees.user_id', $filters['employee']));
     }
 
     /**
@@ -193,6 +222,15 @@ class ReportsAnalyticsService
     }
 
     /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function buildExportData(User $user, array $filters): array
+    {
+        return $this->build($user, $filters, true);
+    }
+
+    /**
      * @param  array{start: Carbon, end: Carbon}  $period
      * @return array<string, int|float|null>
      */
@@ -200,48 +238,8 @@ class ReportsAnalyticsService
         Builder $baseAssignments,
         array $period,
         bool $historyAvailable,
-        bool $stateAtPeriodEndAvailable,
     ): array {
-        $cohort = (clone $baseAssignments)->whereBetween('task_assignees.created_at', [$period['start'], $period['end']]);
-        $totalAssignments = (clone $cohort)->count();
-        $state = $this->periodStateQuery(clone $cohort, $period['end']);
-        $stateRows = DB::query()->fromSub($state, 'period_assignments');
-        $eligibleCohort = (clone $stateRows)
-            ->whereNull('cancelled_by_period_end')
-            ->where('assignment_ended_by_period_end', false)
-            ->count();
-        $activeCohort = (clone $stateRows)->where('assignment_ended_by_period_end', false);
-        $completedCohort = $stateAtPeriodEndAvailable
-            ? (clone $activeCohort)->where('workflow_at_period_end', 'completed')->count()
-            : null;
-
-        $completionHistory = $this->completedHistoryQuery($baseAssignments, $period['start'], $period['end']);
-        $completedInPeriod = $historyAvailable
-            ? (clone $completionHistory)->distinct()->count('task_assignee_id')
-            : null;
-        $knownCompletedInPeriod = $historyAvailable
-            ? (clone $completionHistory)->whereNotNull('deadline_at')->distinct()->count('task_assignee_id')
-            : null;
-        $onTimeCompletedInPeriod = $historyAvailable
-            ? (clone $completionHistory)
-                ->whereNotNull('deadline_at')
-                ->whereColumn('changed_at', '<=', 'deadline_at')
-                ->distinct()
-                ->count('task_assignee_id')
-            : null;
-        $cancelledInPeriod = $historyAvailable
-            ? $this->cancellationQuery($baseAssignments, $period['start'], $period['end'])->distinct()->count('task_assignee_id')
-            : null;
-        $becameOverdue = $historyAvailable
-            ? array_sum($this->becameOverdueByDate($baseAssignments, $period['start'], $period['end']))
-            : null;
-        $overdueAtPeriodEnd = $stateAtPeriodEndAvailable
-            ? $this->countOverdueAt(
-                (clone $baseAssignments)->where('task_assignees.created_at', '<=', $period['end']),
-                $period['end'],
-            )
-            : null;
-
+        $cohort = $this->reportingCohort(clone $baseAssignments, $period);
         $currentOverdue = (clone $baseAssignments)
             ->where('task_assignees.lifecycle_status', 'active')
             ->whereNotNull('task_assignees.deadline_at')
@@ -249,26 +247,102 @@ class ReportsAnalyticsService
             ->whereHas('status', fn (Builder $statuses): Builder => $statuses->where('progress', '!=', 'completed'))
             ->count();
 
+        if (! $historyAvailable) {
+            return [
+                'total_assignments' => null,
+                'completed_assignments' => null,
+                'in_progress_assignments' => null,
+                'not_started_assignments' => null,
+                'current_overdue' => $currentOverdue,
+                'cancelled_assignments' => null,
+                'completion_rate' => null,
+                'on_time_completion_rate' => null,
+                'became_overdue' => null,
+                'overdue_at_period_end' => null,
+            ];
+        }
+
+        $totalAssignments = (clone $cohort)->count();
+        $state = $this->periodStateQuery(clone $cohort, $period['end']);
+        $stateRows = DB::query()->fromSub($state, 'period_assignments');
+        $eligibleCohort = (clone $stateRows)
+            ->whereNull('cancelled_by_period_end')
+            ->where('assignment_ended_by_period_end', false)
+            ->count();
+        $activeCohort = (clone $stateRows)
+            ->whereNull('cancelled_by_period_end')
+            ->where('assignment_ended_by_period_end', false);
+        $completedCohort = (clone $activeCohort)
+            ->where('workflow_at_period_end', 'completed')
+            ->count();
+
+        $knownCompleted = (clone $activeCohort)
+            ->where('workflow_at_period_end', 'completed')
+            ->whereNotNull('completion_at_at_period_end')
+            ->whereNotNull('completion_deadline_at_at_period_end')
+            ->count();
+        $onTimeCompleted = (clone $activeCohort)
+            ->where('workflow_at_period_end', 'completed')
+            ->whereNotNull('completion_at_at_period_end')
+            ->whereNotNull('completion_deadline_at_at_period_end')
+            ->whereColumn('completion_at_at_period_end', '<=', 'completion_deadline_at_at_period_end')
+            ->count();
+        $cancelledInPeriod = $this->cancellationQuery($cohort, $period['start'], $period['end'])
+            ->distinct()
+            ->count('task_assignee_id');
+
         return [
             'total_assignments' => $totalAssignments,
-            'completed_assignments' => $completedInPeriod,
-            'in_progress_assignments' => $stateAtPeriodEndAvailable
-                ? (clone $activeCohort)->where('workflow_at_period_end', 'in_progress')->count()
-                : null,
-            'not_started_assignments' => $stateAtPeriodEndAvailable
-                ? (clone $activeCohort)->where('workflow_at_period_end', 'todo')->count()
-                : null,
+            'completed_assignments' => $completedCohort,
+            'in_progress_assignments' => (clone $activeCohort)->where('workflow_at_period_end', 'in_progress')->count(),
+            'not_started_assignments' => (clone $activeCohort)->where('workflow_at_period_end', 'todo')->count(),
             'current_overdue' => $currentOverdue,
             'cancelled_assignments' => $cancelledInPeriod,
-            'completion_rate' => $stateAtPeriodEndAvailable && $eligibleCohort > 0
+            'completion_rate' => $eligibleCohort > 0
                 ? round($completedCohort / $eligibleCohort * 100, 1)
                 : null,
-            'on_time_completion_rate' => $completedInPeriod > 0 && $knownCompletedInPeriod === $completedInPeriod
-                ? round($onTimeCompletedInPeriod / $completedInPeriod * 100, 1)
+            'on_time_completion_rate' => $completedCohort > 0 && $knownCompleted === $completedCohort
+                ? round($onTimeCompleted / $completedCohort * 100, 1)
                 : null,
-            'became_overdue' => $becameOverdue,
-            'overdue_at_period_end' => $overdueAtPeriodEnd,
+            'became_overdue' => array_sum($this->becameOverdueByDate($cohort, $period['start'], $period['end'])),
+            'overdue_at_period_end' => $this->countOverdueAt(clone $cohort, $period['end']),
         ];
+    }
+
+    /**
+     * Includes assignments active at the period start and assignments created during the period.
+     *
+     * @param  array{start: Carbon, end: Carbon}  $period
+     */
+    private function reportingCohort(Builder $assignments, array $period): Builder
+    {
+        $activeCarryovers = (clone $assignments)
+            ->where('task_assignees.created_at', '<', $period['start'])
+            ->where(function (Builder $activeAtStart) use ($period): void {
+                $activeAtStart
+                    ->whereNull('task_assignees.lifecycle_ended_at')
+                    ->orWhere('task_assignees.lifecycle_ended_at', '>', $period['start']);
+            });
+        $completedBeforePeriod = DB::query()
+            ->fromSub($this->periodStateQuery($activeCarryovers, $period['start']), 'carryovers_at_start')
+            ->where('workflow_at_period_end', 'completed')
+            ->select('carryovers_at_start.id');
+
+        return $assignments
+            ->where('task_assignees.created_at', '<=', $period['end'])
+            ->where(function (Builder $cohort) use ($period, $completedBeforePeriod): void {
+                $cohort->whereBetween('task_assignees.created_at', [$period['start'], $period['end']])
+                    ->orWhere(function (Builder $carryover) use ($period, $completedBeforePeriod): void {
+                        $carryover
+                            ->where('task_assignees.created_at', '<', $period['start'])
+                            ->where(function (Builder $activeAtStart) use ($period): void {
+                                $activeAtStart
+                                    ->whereNull('task_assignees.lifecycle_ended_at')
+                                    ->orWhere('task_assignees.lifecycle_ended_at', '>', $period['start']);
+                            })
+                            ->whereNotIn('task_assignees.id', $completedBeforePeriod);
+                    });
+            });
     }
 
     private function trackingStartedAt(): ?Carbon
@@ -302,6 +376,7 @@ class ReportsAnalyticsService
 
         return DB::query()
             ->fromSub($state, 'period_assignments')
+            ->whereNull('cancelled_by_period_end')
             ->where('assignment_ended_by_period_end', false)
             ->whereNotNull('deadline_at_at_period_end')
             ->where('deadline_at_at_period_end', '<', $at)
@@ -430,11 +505,13 @@ class ReportsAnalyticsService
             };
         }
 
-        $createdByDate = (clone $this->baseAssignments($user, $filters))
-            ->whereBetween('task_assignees.created_at', [$period['start'], $period['end']])
-            ->selectRaw('DATE(task_assignees.created_at) AS event_date, COUNT(*) AS aggregate')
-            ->groupBy('event_date')
-            ->pluck('aggregate', 'event_date');
+        $createdByDate = $historyAvailable
+            ? (clone $this->baseAssignments($user, $filters))
+                ->whereBetween('task_assignees.created_at', [$period['start'], $period['end']])
+                ->selectRaw('DATE(task_assignees.created_at) AS event_date, COUNT(*) AS aggregate')
+                ->groupBy('event_date')
+                ->pluck('aggregate', 'event_date')
+            : collect();
 
         foreach ($createdByDate as $date => $count) {
             $bucket = $this->bucketForDate($buckets, Carbon::parse($date), $granularity);
@@ -446,8 +523,12 @@ class ReportsAnalyticsService
         $completedByDate = collect();
         $overdueByDate = [];
         if ($historyAvailable) {
-            $completedByDate = $this->completedHistoryQuery(
+            $periodAssignments = $this->reportingCohort(
                 $this->baseAssignments($user, $filters),
+                $period,
+            );
+            $completedByDate = $this->completedHistoryQuery(
+                $periodAssignments,
                 $period['start'],
                 $period['end'],
             )
@@ -455,7 +536,7 @@ class ReportsAnalyticsService
                 ->groupBy('event_date')
                 ->pluck('aggregate', 'event_date');
             $overdueByDate = $this->becameOverdueByDate(
-                $this->baseAssignments($user, $filters),
+                $periodAssignments,
                 $period['start'],
                 $period['end'],
             );
@@ -487,10 +568,12 @@ class ReportsAnalyticsService
                     'monthly' => $bucket['start']->locale('id')->translatedFormat('M Y'),
                     default => $bucket['start']->locale('id')->translatedFormat('d M'),
                 },
-                'created' => $bucket['created'],
+                'created' => $historyAvailable ? $bucket['created'] : null,
                 'completed' => $historyAvailable ? $bucket['completed'] : null,
                 'became_overdue' => $historyAvailable ? $bucket['became_overdue'] : null,
-                'created_height' => $bucket['created'] > 0 ? (int) round($bucket['created'] / $maximum * 100) : 0,
+                'created_height' => $historyAvailable
+                    ? ($bucket['created'] > 0 ? (int) round($bucket['created'] / $maximum * 100) : 0)
+                    : null,
                 'completed_height' => $historyAvailable
                     ? ($bucket['completed'] > 0 ? (int) round($bucket['completed'] / $maximum * 100) : 0)
                     : null,
@@ -531,7 +614,7 @@ class ReportsAnalyticsService
         $counts = $available
             ? DB::query()
                 ->fromSub($this->periodStateQuery(
-                    (clone $baseAssignments)->whereBetween('task_assignees.created_at', [$period['start'], $period['end']]),
+                    $this->reportingCohort(clone $baseAssignments, $period),
                     $period['end'],
                 ), 'period_assignments')
                 ->whereNull('cancelled_by_period_end')
@@ -588,6 +671,27 @@ class ReportsAnalyticsService
     }
 
     /**
+     * @param  Collection<int, array<string, int|float|null|string>>  $performance
+     * @param  array<string, mixed>  $filters
+     */
+    private function paginateBranchPerformance(Collection $performance, array $filters): LengthAwarePaginator
+    {
+        $perPage = (int) ($filters['branch_per_page'] ?? 6);
+        $currentPage = (int) ($filters['branch_page'] ?? 1);
+
+        return (new LengthAwarePaginatorInstance(
+            $performance->forPage($currentPage, $perPage)->values(),
+            $performance->count(),
+            $perPage,
+            $currentPage,
+            [
+                'path' => LengthAwarePaginatorInstance::resolveCurrentPath(),
+                'pageName' => 'branch_page',
+            ],
+        ))->withQueryString();
+    }
+
+    /**
      * @param  array<string, mixed>  $filters
      * @param  array{start: Carbon, end: Carbon}  $period
      * @return Collection<int, array<string, int|float|null|string>>
@@ -599,20 +703,10 @@ class ReportsAnalyticsService
         array $period,
         bool $stateAvailable,
         bool $historyAvailable,
-    ): LengthAwarePaginator {
+    ): Collection {
         $groups = DB::query()
             ->fromSub($this->groupedPerformance(clone $baseAssignments, $period, 'branch', $stateAvailable), 'performance')
-            ->leftJoinSub(
-                $this->completionMetricsQuery($user, $filters, $period, 'branch_id'),
-                'completion_metrics',
-                fn (JoinClause $join): JoinClause => $join->on('performance.group_id', '=', 'completion_metrics.group_id'),
-            )
             ->select('performance.*')
-            ->addSelect(
-                'completion_metrics.completed_assignments AS completed_in_period',
-                'completion_metrics.known_completed_assignments',
-                'completion_metrics.on_time_assignments',
-            )
             ->get()
             ->keyBy('group_id');
         $cancellations = $historyAvailable
@@ -632,8 +726,8 @@ class ReportsAnalyticsService
 
         $performance = $branches->map(function (Branch $branch) use ($groups, $cancellations, $currentOverdue, $stateAvailable, $historyAvailable): array {
             $metrics = $groups->get($branch->id);
-            $total = (int) ($metrics->total_assignments ?? 0);
-            $completed = $historyAvailable ? (int) ($metrics->completed_in_period ?? 0) : null;
+            $total = $stateAvailable ? (int) ($metrics->total_assignments ?? 0) : null;
+            $completed = $stateAvailable ? (int) ($metrics->completed_at_period_end_assignments ?? 0) : null;
             $eligible = (int) ($metrics->eligible_assignments ?? 0);
             $knownCompleted = (int) ($metrics->known_completed_assignments ?? 0);
             $cohortCompleted = (int) ($metrics->completed_at_period_end_assignments ?? 0);
@@ -651,14 +745,81 @@ class ReportsAnalyticsService
                 'completion_rate' => $stateAvailable && $eligible > 0
                     ? round($cohortCompleted / $eligible * 100, 1)
                     : null,
-                'on_time_rate' => $historyAvailable && $completed > 0 && $knownCompleted === $completed
+                'on_time_rate' => $stateAvailable && $completed > 0 && $knownCompleted === $completed
                     ? round((int) $metrics->on_time_assignments / $completed * 100, 1)
                     : null,
             ];
         });
 
-        $perPage = (int) ($filters['branch_per_page'] ?? 6);
-        $currentPage = (int) ($filters['branch_page'] ?? 1);
+        return $performance->values();
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @param  array{start: Carbon, end: Carbon}  $period
+     * @return LengthAwarePaginator|Collection<int, array<string, int|float|null|string>>
+     */
+    private function divisionPerformance(
+        User $user,
+        array $filters,
+        Builder $baseAssignments,
+        array $period,
+        bool $stateAvailable,
+        bool $historyAvailable,
+        bool $paginate = true,
+    ): LengthAwarePaginator|Collection {
+        $groups = DB::query()
+            ->fromSub($this->groupedPerformance(clone $baseAssignments, $period, 'division', $stateAvailable), 'performance')
+            ->select('performance.*')
+            ->get()
+            ->keyBy('group_id');
+        $cancellations = $historyAvailable
+            ? $this->cancellationCounts($user, $filters, $period, 'division_id')
+            : collect();
+        $currentOverdue = $this->currentOverdueCounts($user, $filters, 'division_id');
+        $divisions = Division::query()
+            ->with('branch:id,name')
+            ->where(fn (Builder $query): Builder => $query->where('is_active', true)->orWhereHas('assignees'))
+            ->when($user->isBranchAdmin(), fn (Builder $query): Builder => $query->where('branch_id', $user->branch_id ?? 0))
+            ->when(isset($filters['branch']), fn (Builder $query): Builder => $query->where('branch_id', $filters['branch']))
+            ->when(isset($filters['division']), fn (Builder $query): Builder => $query->whereKey($filters['division']))
+            ->orderBy('name')
+            ->get(['id', 'name', 'branch_id']);
+
+        $performance = $divisions->map(function (Division $division) use ($groups, $cancellations, $currentOverdue, $stateAvailable, $historyAvailable): array {
+            $metrics = $groups->get($division->id);
+            $total = $stateAvailable ? (int) ($metrics->total_assignments ?? 0) : null;
+            $completed = $stateAvailable ? (int) ($metrics->completed_at_period_end_assignments ?? 0) : null;
+            $eligible = (int) ($metrics->eligible_assignments ?? 0);
+            $knownCompleted = (int) ($metrics->known_completed_assignments ?? 0);
+            $cohortCompleted = (int) ($metrics->completed_at_period_end_assignments ?? 0);
+
+            return [
+                'id' => $division->id,
+                'name' => $division->name,
+                'branch' => $division->branch?->name ?? 'Cabang tidak tersedia',
+                'total' => $total,
+                'completed' => $completed,
+                'in_progress' => $stateAvailable ? (int) ($metrics->in_progress_assignments ?? 0) : null,
+                'not_started' => $stateAvailable ? (int) ($metrics->not_started_assignments ?? 0) : null,
+                'overdue' => $stateAvailable ? (int) ($metrics->overdue_assignments ?? 0) : null,
+                'current_overdue' => (int) $currentOverdue->get($division->id, 0),
+                'cancelled' => $historyAvailable ? (int) $cancellations->get($division->id, 0) : null,
+                'completion_rate' => $stateAvailable && $eligible > 0
+                    ? round($cohortCompleted / $eligible * 100, 1)
+                    : null,
+                'on_time_rate' => $stateAvailable && $completed > 0 && $knownCompleted === $completed
+                    ? round((int) $metrics->on_time_assignments / $completed * 100, 1)
+                    : null,
+            ];
+        });
+
+        $perPage = (int) ($filters['division_per_page'] ?? 6);
+        $currentPage = (int) ($filters['division_page'] ?? 1);
+
+        if (! $paginate) {
+            return $performance->values();
+        }
 
         return (new LengthAwarePaginatorInstance(
             $performance->forPage($currentPage, $perPage)->values(),
@@ -667,7 +828,7 @@ class ReportsAnalyticsService
             $currentPage,
             [
                 'path' => LengthAwarePaginatorInstance::resolveCurrentPath(),
-                'pageName' => 'branch_page',
+                'pageName' => 'division_page',
             ],
         ))->withQueryString();
     }
@@ -683,29 +844,25 @@ class ReportsAnalyticsService
         array $period,
         bool $stateAvailable,
         bool $historyAvailable,
-    ): LengthAwarePaginator {
+        bool $paginate = true,
+    ): LengthAwarePaginator|Collection {
+        $performanceAssignments = clone $baseAssignments;
+        if ($user->role === 'staff') {
+            $performanceAssignments->where('task_assignees.user_id', $user->id);
+        }
+
         $query = DB::query()
             ->fromSub($this->groupedPerformance(
-                $this->applyEmployeeSearch(clone $baseAssignments, $filters['employee_q'] ?? null),
+                $this->applyEmployeeSearch($performanceAssignments, $filters['employee_q'] ?? null),
                 $period,
                 'employee',
                 $stateAvailable,
             ), 'performance')
-            ->leftJoinSub(
-                $this->completionMetricsQuery($user, $filters, $period, 'user_id'),
-                'completion_metrics',
-                fn (JoinClause $join): JoinClause => $join->on('performance.group_id', '=', 'completion_metrics.group_id'),
-            )
-            ->select('performance.*')
-            ->addSelect(
-                'completion_metrics.completed_assignments AS completed_in_period',
-                'completion_metrics.known_completed_assignments',
-                'completion_metrics.on_time_assignments',
-            );
+            ->select('performance.*');
         $sort = [
             'name' => 'employee_name',
             'total' => 'total_assignments',
-            'completed' => 'completed_in_period',
+            'completed' => 'completed_at_period_end_assignments',
             'in_progress' => 'in_progress_assignments',
             'not_started' => 'not_started_assignments',
             'overdue' => 'overdue_assignments',
@@ -713,16 +870,19 @@ class ReportsAnalyticsService
         $query->orderBy($sort, $filters['employee_direction'] ?? 'asc')
             ->orderBy('performance.group_id');
 
-        $employees = $query
-            ->paginate((int) ($filters['employee_per_page'] ?? 6), ['*'], 'employee_page')
-            ->withQueryString();
+        $employees = $paginate
+            ? $query->paginate((int) ($filters['employee_per_page'] ?? 6), ['*'], 'employee_page')->withQueryString()
+            : collect($query->get());
         $cancellations = $historyAvailable
             ? $this->cancellationCounts($user, $filters, $period, 'user_id')
             : collect();
         $currentOverdue = $this->currentOverdueCounts($user, $filters, 'user_id');
-        $employees->getCollection()->transform(function (object $employee) use ($cancellations, $currentOverdue, $stateAvailable, $historyAvailable): array {
-            $total = (int) $employee->total_assignments;
-            $completed = $historyAvailable ? (int) ($employee->completed_in_period ?? 0) : null;
+        $employeeRows = $employees instanceof LengthAwarePaginator
+            ? $employees->getCollection()
+            : $employees;
+        $employeeRows->transform(function (object $employee) use ($cancellations, $currentOverdue, $stateAvailable, $historyAvailable): array {
+            $total = $stateAvailable ? (int) $employee->total_assignments : null;
+            $completed = $stateAvailable ? (int) $employee->completed_at_period_end_assignments : null;
             $eligible = (int) $employee->eligible_assignments;
             $knownCompleted = (int) $employee->known_completed_assignments;
             $cohortCompleted = (int) $employee->completed_at_period_end_assignments;
@@ -742,7 +902,7 @@ class ReportsAnalyticsService
                 'completion_rate' => $stateAvailable && $eligible > 0
                     ? round($cohortCompleted / $eligible * 100, 1)
                     : null,
-                'on_time_rate' => $historyAvailable && $completed > 0 && $knownCompleted === $completed
+                'on_time_rate' => $stateAvailable && $completed > 0 && $knownCompleted === $completed
                     ? round((int) $employee->on_time_assignments / $completed * 100, 1)
                     : null,
             ];
@@ -761,10 +921,14 @@ class ReportsAnalyticsService
         bool $stateAvailable,
     ): QueryBuilder {
         $state = $this->periodStateQuery(
-            $baseAssignments->whereBetween('task_assignees.created_at', [$period['start'], $period['end']]),
+            $this->reportingCohort($baseAssignments, $period),
             $period['end'],
         );
-        $groupColumn = $groupBy === 'branch' ? 'branch_id' : 'user_id';
+        $groupColumn = match ($groupBy) {
+            'branch' => 'branch_id',
+            'division' => 'division_id',
+            default => 'user_id',
+        };
         $query = DB::query()
             ->fromSub($state, 'period_assignments')
             ->leftJoin('users', 'users.id', '=', 'period_assignments.user_id')
@@ -776,55 +940,34 @@ class ReportsAnalyticsService
                 'SUM(CASE WHEN period_assignments.cancelled_by_period_end IS NULL AND period_assignments.assignment_ended_by_period_end = 0 THEN 1 ELSE 0 END) AS eligible_assignments',
             )
             ->selectRaw($stateAvailable
-                ? "SUM(CASE WHEN period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end = 'completed' THEN 1 ELSE 0 END) AS completed_at_period_end_assignments"
+                ? "SUM(CASE WHEN period_assignments.cancelled_by_period_end IS NULL AND period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end = 'completed' THEN 1 ELSE 0 END) AS completed_at_period_end_assignments"
                 : '0 AS completed_at_period_end_assignments')
             ->selectRaw($stateAvailable
-                ? "SUM(CASE WHEN period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_assignments"
+                ? "SUM(CASE WHEN period_assignments.cancelled_by_period_end IS NULL AND period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end = 'completed' AND period_assignments.completion_at_at_period_end IS NOT NULL AND period_assignments.completion_deadline_at_at_period_end IS NOT NULL THEN 1 ELSE 0 END) AS known_completed_assignments"
+                : '0 AS known_completed_assignments')
+            ->selectRaw($stateAvailable
+                ? "SUM(CASE WHEN period_assignments.cancelled_by_period_end IS NULL AND period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end = 'completed' AND period_assignments.completion_at_at_period_end IS NOT NULL AND period_assignments.completion_deadline_at_at_period_end IS NOT NULL AND period_assignments.completion_at_at_period_end <= period_assignments.completion_deadline_at_at_period_end THEN 1 ELSE 0 END) AS on_time_assignments"
+                : '0 AS on_time_assignments')
+            ->selectRaw($stateAvailable
+                ? "SUM(CASE WHEN period_assignments.cancelled_by_period_end IS NULL AND period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_assignments"
                 : '0 AS in_progress_assignments')
             ->selectRaw($stateAvailable
-                ? "SUM(CASE WHEN period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end = 'todo' THEN 1 ELSE 0 END) AS not_started_assignments"
+                ? "SUM(CASE WHEN period_assignments.cancelled_by_period_end IS NULL AND period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end = 'todo' THEN 1 ELSE 0 END) AS not_started_assignments"
                 : '0 AS not_started_assignments')
             ->selectRaw($stateAvailable
-                ? "SUM(CASE WHEN period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end <> 'completed' AND period_assignments.deadline_at_at_period_end IS NOT NULL AND period_assignments.deadline_at_at_period_end < ? THEN 1 ELSE 0 END) AS overdue_assignments"
+                ? "SUM(CASE WHEN period_assignments.cancelled_by_period_end IS NULL AND period_assignments.assignment_ended_by_period_end = 0 AND period_assignments.workflow_at_period_end <> 'completed' AND period_assignments.deadline_at_at_period_end IS NOT NULL AND period_assignments.deadline_at_at_period_end < ? THEN 1 ELSE 0 END) AS overdue_assignments"
                 : '0 AS overdue_assignments', $stateAvailable ? [$period['end']] : [])
             ->groupBy("period_assignments.{$groupColumn}");
 
         if ($groupBy === 'employee') {
             $query->addSelect('users.name AS employee_name', 'branches.name AS branch_name', 'divisions.name AS division_name')
                 ->groupBy('users.name', 'branches.name', 'divisions.name');
+        } elseif ($groupBy === 'division') {
+            $query->addSelect('divisions.name AS division_name')
+                ->groupBy('divisions.name');
         }
 
         return $query;
-    }
-
-    /**
-     * @param  array<string, mixed>  $filters
-     * @param  array{start: Carbon, end: Carbon}  $period
-     */
-    private function completionMetricsQuery(
-        User $user,
-        array $filters,
-        array $period,
-        string $groupColumn,
-    ): QueryBuilder {
-        return DB::table('task_assignees')
-            ->join('task_assignee_status_histories as histories', 'histories.task_assignee_id', '=', 'task_assignees.id')
-            ->join('tasks', 'tasks.id', '=', 'task_assignees.task_id')
-            ->whereIn('task_assignees.id', (clone $this->baseAssignments($user, $filters))->select('task_assignees.id'))
-            ->whereBetween('histories.changed_at', [$period['start'], $period['end']])
-            ->where('histories.new_workflow_category', 'completed')
-            ->where(fn (QueryBuilder $query): QueryBuilder => $query
-                ->whereNull('histories.previous_workflow_category')
-                ->orWhere('histories.previous_workflow_category', '!=', 'completed'))
-            ->selectRaw("task_assignees.{$groupColumn} AS group_id")
-            ->selectRaw('COUNT(DISTINCT task_assignees.id) AS completed_assignments')
-            ->selectRaw(
-                'COUNT(DISTINCT CASE WHEN histories.deadline_at IS NOT NULL THEN task_assignees.id END) AS known_completed_assignments',
-            )
-            ->selectRaw(
-                'COUNT(DISTINCT CASE WHEN histories.deadline_at IS NOT NULL AND histories.changed_at <= histories.deadline_at THEN task_assignees.id END) AS on_time_assignments',
-            )
-            ->groupBy("task_assignees.{$groupColumn}");
     }
 
     private function applyEmployeeSearch(Builder $query, ?string $search): Builder
@@ -849,8 +992,11 @@ class ReportsAnalyticsService
         $query = DB::table('task_assignee_cancellations as cancellations')
             ->join('task_assignees as assignments', 'assignments.id', '=', 'cancellations.task_assignee_id')
             ->join('tasks', 'tasks.id', '=', 'assignments.task_id')
-            ->where('tasks.personal', false)
             ->whereNull('tasks.deleted_at')
+            ->whereIn('assignments.id', $this->reportingCohort(
+                $this->baseAssignments($user, $filters),
+                $period,
+            )->select('task_assignees.id'))
             ->whereBetween('cancellations.cancelled_at', [$period['start'], $period['end']])
             ->when($user->isBranchAdmin(), fn (QueryBuilder $query): QueryBuilder => $query->where('assignments.branch_id', $user->branch_id ?? 0))
             ->when(isset($filters['branch']), fn (QueryBuilder $query): QueryBuilder => $query->where('assignments.branch_id', $filters['branch']))
@@ -903,10 +1049,7 @@ class ReportsAnalyticsService
         array $period,
     ): Builder {
         return $baseAssignments
-            ->when(
-                ! isset($filters['task_id']),
-                fn (Builder $query): Builder => $query->whereBetween('task_assignees.created_at', [$period['start'], $period['end']]),
-            )
+            ->when(! isset($filters['task_id']), fn (Builder $query): Builder => $this->reportingCohort($query, $period))
             ->when(isset($filters['task_id']), fn (Builder $query): Builder => $query->where('task_assignees.task_id', $filters['task_id']))
             ->when(filled($filters['task_q'] ?? null), function (Builder $query) use ($filters): void {
                 $pattern = '%'.trim($filters['task_q']).'%';
@@ -958,6 +1101,10 @@ class ReportsAnalyticsService
      */
     private function reassignmentTargets(User $user): Collection
     {
+        if ($user->role === 'staff') {
+            return collect();
+        }
+
         return User::query()
             ->where('is_active', true)
             ->whereIn('role', $user->isSuperAdmin() ? ['staff', 'branch_admin'] : ['staff'])
@@ -987,16 +1134,14 @@ class ReportsAnalyticsService
         bool $stateAvailable,
     ): array {
         $trackingStartedAt = $this->trackingStartedAt();
-        $comparisonHistoryAvailable = $trackingStartedAt === null
-            || $comparisonPeriod['start']->greaterThanOrEqualTo($trackingStartedAt);
-        $comparisonStateAvailable = $trackingStartedAt === null
-            || $comparisonPeriod['end']->greaterThanOrEqualTo($trackingStartedAt);
+        $comparisonHistoryAvailable = $trackingStartedAt !== null
+            && $comparisonPeriod['start']->greaterThanOrEqualTo($trackingStartedAt);
         $current = $this->comparisonMetrics($baseAssignments, $period, $historyAvailable, $stateAvailable);
         $previous = $this->comparisonMetrics(
             $baseAssignments,
             $comparisonPeriod,
             $comparisonHistoryAvailable,
-            $comparisonStateAvailable,
+            $comparisonHistoryAvailable,
         );
 
         return [
@@ -1008,7 +1153,7 @@ class ReportsAnalyticsService
 
     /**
      * @param  array{start: Carbon, end: Carbon}  $period
-     * @return array{assignments_created: int, completed: int|null, completion_rate: float|null}
+     * @return array{assignments_created: int|null, completed: int|null, completion_rate: float|null}
      */
     private function comparisonMetrics(
         Builder $baseAssignments,
@@ -1016,13 +1161,17 @@ class ReportsAnalyticsService
         bool $historyAvailable,
         bool $stateAvailable,
     ): array {
-        $cohort = (clone $baseAssignments)->whereBetween('task_assignees.created_at', [$period['start'], $period['end']]);
+        if (! $historyAvailable || ! $stateAvailable) {
+            return [
+                'assignments_created' => null,
+                'completed' => null,
+                'completion_rate' => null,
+            ];
+        }
+
+        $cohort = $this->reportingCohort(clone $baseAssignments, $period);
         $created = (clone $cohort)->count();
-        $completed = $historyAvailable
-            ? (clone $this->completedHistoryQuery($baseAssignments, $period['start'], $period['end']))
-                ->distinct()
-                ->count('task_assignee_id')
-            : null;
+        $completed = null;
         $rate = null;
 
         if ($stateAvailable) {
@@ -1031,14 +1180,14 @@ class ReportsAnalyticsService
                 ->whereNull('cancelled_by_period_end')
                 ->where('assignment_ended_by_period_end', false)
                 ->count();
-            $completedCohort = (clone $state)
+            $completed = (clone $state)
                 ->whereNull('cancelled_by_period_end')
                 ->where('assignment_ended_by_period_end', false)
                 ->where('workflow_at_period_end', 'completed')
                 ->count();
 
             if ($eligible > 0) {
-                $rate = round($completedCohort / $eligible * 100, 1);
+                $rate = round($completed / $eligible * 100, 1);
             }
         }
 

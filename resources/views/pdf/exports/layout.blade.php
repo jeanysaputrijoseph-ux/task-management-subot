@@ -169,6 +169,82 @@
             text-align: center !important;
         }
 
+        .analytics-report .report-cover-title {
+            margin: 0 0 6px;
+            color: #17212b;
+            font-size: 15pt;
+        }
+
+        .analytics-report .report-cover-copy {
+            margin: 0 0 12px;
+            color: #526170;
+        }
+
+        .analytics-report .report-kpis {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 5px;
+            margin: 4px -5px 12px;
+        }
+
+        .analytics-report .report-kpis td {
+            width: 20%;
+            border: 1px solid #d6e1e8;
+            border-top: 3px solid #e85d04;
+            padding: 8px;
+            vertical-align: top;
+        }
+
+        .analytics-report .report-kpis strong,
+        .analytics-report .report-kpis span {
+            display: block;
+        }
+
+        .analytics-report .report-kpis strong {
+            color: #17212b;
+            font-size: 14pt;
+        }
+
+        .analytics-report .report-kpis span {
+            margin-top: 3px;
+            color: #526170;
+            font-size: 7pt;
+        }
+
+        .analytics-report .report-trend {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 5px 0 12px;
+        }
+
+        .analytics-report .report-trend th,
+        .analytics-report .report-trend td {
+            border-bottom: 1px solid #e2e8ee;
+            padding: 4px 6px;
+            text-align: left;
+        }
+
+        .analytics-report .report-trend th {
+            color: #465361;
+            font-size: 7pt;
+        }
+
+        .analytics-report .report-breakdown {
+            display: inline-block;
+            width: 49%;
+            margin: 0 0 8px;
+            vertical-align: top;
+        }
+
+        .analytics-report .report-breakdown .report-table td,
+        .analytics-report .report-breakdown .report-table th {
+            padding: 3px 4px;
+        }
+
+        .analytics-report .report-page-break {
+            page-break-after: always;
+        }
+
         .report-footer {
             position: fixed;
             right: 0;

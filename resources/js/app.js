@@ -188,21 +188,41 @@ document.addEventListener('click', (event) => {
     toggle.querySelector('[data-password-eye-off]')?.toggleAttribute('hidden', !isPasswordVisible);
 });
 
-const reportsPeriodSelect = document.querySelector('#reports-period');
+const reportsPeriodMode = document.querySelector('#reports-period-mode');
+const reportsMonthField = document.querySelector('.reports-period-month');
+const reportsYearField = document.querySelector('.reports-period-year');
 const reportsDateRange = document.querySelector('.reports-date-range');
 
-function syncReportsDateRange() {
-    if (!reportsPeriodSelect || !reportsDateRange) return;
+function syncReportsPeriodFields() {
+    if (!reportsPeriodMode) return;
 
-    const isCustomRange = reportsPeriodSelect.value === 'custom';
-    reportsDateRange.hidden = !isCustomRange;
-    reportsDateRange.querySelectorAll('input[type="date"]').forEach((input) => {
-        input.required = isCustomRange;
-    });
+    const periodMode = reportsPeriodMode.value;
+    const isMonthly = periodMode === 'monthly';
+    const isCustom = periodMode === 'custom';
+
+    if (reportsMonthField) {
+        reportsMonthField.hidden = !isMonthly;
+        const monthSelect = reportsMonthField.querySelector('select');
+        if (monthSelect) monthSelect.disabled = !isMonthly;
+    }
+
+    if (reportsYearField) {
+        reportsYearField.hidden = isCustom;
+        const yearInput = reportsYearField.querySelector('input');
+        if (yearInput) yearInput.disabled = isCustom;
+    }
+
+    if (reportsDateRange) {
+        reportsDateRange.hidden = !isCustom;
+        reportsDateRange.querySelectorAll('input[type="date"]').forEach((input) => {
+            input.required = isCustom;
+            input.disabled = !isCustom;
+        });
+    }
 }
 
-reportsPeriodSelect?.addEventListener('change', syncReportsDateRange);
-syncReportsDateRange();
+reportsPeriodMode?.addEventListener('change', syncReportsPeriodFields);
+syncReportsPeriodFields();
 
 for (const deadline of document.querySelectorAll('#task-due, #task-form [name="due_at"]')) {
     const now = new Date(Date.now() + 60_000);
@@ -214,6 +234,140 @@ function openDialog(id) {
     const dialog = document.getElementById(id);
     if (dialog && !dialog.open) dialog.showModal();
 }
+
+function updateTaskStatusPreview(form) {
+    const nameInput = form.querySelector('[data-status-name]');
+    const colorInput = form.querySelector('[data-status-color]');
+    const progressSelect = form.querySelector('[data-status-progress]');
+    const preview = form.querySelector('[data-status-preview]');
+    const categoryPreview = form.querySelector('[data-status-preview-category]');
+
+    if (!(nameInput instanceof HTMLInputElement)
+        || !(colorInput instanceof HTMLInputElement)
+        || !(progressSelect instanceof HTMLSelectElement)
+        || !(preview instanceof HTMLElement)
+        || !(categoryPreview instanceof HTMLElement)) {
+        return;
+    }
+
+    preview.textContent = nameInput.value.trim() || 'Nama status';
+    preview.style.setProperty('--status-color', colorInput.value);
+    categoryPreview.textContent = progressSelect.selectedOptions[0]?.textContent.trim() || '';
+
+    form.querySelectorAll('[data-status-color-preset]').forEach((preset) => {
+        preset.setAttribute(
+            'aria-pressed',
+            String(preset.dataset.statusColorPreset?.toLowerCase() === colorInput.value.toLowerCase()),
+        );
+    });
+}
+
+document.querySelectorAll('[data-task-status-form]').forEach((form) => {
+    if (!(form instanceof HTMLFormElement)) return;
+
+    updateTaskStatusPreview(form);
+    const dialog = form.closest('dialog[data-open-on-load]');
+    if (dialog instanceof HTMLDialogElement) openDialog(dialog.id);
+});
+
+document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const preset = target?.closest('[data-status-color-preset]');
+    if (!preset) return;
+
+    const form = preset.closest('[data-task-status-form]');
+    const colorInput = form?.querySelector('[data-status-color]');
+    if (!(form instanceof HTMLFormElement) || !(colorInput instanceof HTMLInputElement)) return;
+
+    colorInput.value = preset.dataset.statusColorPreset;
+    updateTaskStatusPreview(form);
+});
+
+const employeeReportDetailDialog = document.querySelector('[data-reports-detail-dialog]');
+if (employeeReportDetailDialog instanceof HTMLDialogElement && !employeeReportDetailDialog.open) {
+    employeeReportDetailDialog.showModal();
+}
+
+document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const assignmentTrigger = target?.closest('[data-report-assignment-open]');
+    if (assignmentTrigger) {
+        const record = assignmentTrigger.closest('[data-report-assignment-record]');
+        const dialog = document.querySelector('#assignment-report-detail-dialog');
+        if (!record || !(dialog instanceof HTMLDialogElement)) return;
+
+        const fields = {
+            title: record.dataset.assignmentTitle,
+            status: record.dataset.assignmentStatus,
+            creator: record.dataset.assignmentCreator,
+            created: record.dataset.assignmentCreated,
+            priority: record.dataset.assignmentPriority,
+            assignee: record.dataset.assignmentAssignee,
+            branch: record.dataset.assignmentBranch,
+            division: record.dataset.assignmentDivision,
+            deadline: record.dataset.assignmentDeadline,
+            completed: record.dataset.assignmentCompleted,
+            timeliness: record.dataset.assignmentTimeliness,
+            lifecycle: record.dataset.assignmentLifecycle,
+        };
+
+        Object.entries(fields).forEach(([name, value]) => {
+            const field = dialog.querySelector(`[data-assignment-detail-field="${name}"]`);
+            if (field) field.textContent = value || '—';
+        });
+
+        openDialog(dialog.id);
+        return;
+    }
+
+    const trigger = target?.closest('[data-schedule-report-open]');
+    if (!trigger) return;
+
+    const record = trigger.closest('[data-schedule-report-record]');
+    const dialog = document.querySelector('#schedule-report-detail-dialog');
+    if (!record || !(dialog instanceof HTMLDialogElement)) return;
+
+    const fields = {
+        title: record.dataset.eventTitle,
+        type: record.dataset.eventType,
+        date: record.dataset.eventDate,
+        time: record.dataset.eventTime,
+        branch: record.dataset.eventBranch,
+        creator: record.dataset.eventCreator,
+        owner: record.dataset.eventOwner,
+        participants: record.dataset.eventParticipants
+            ? `${record.dataset.eventParticipants} (${record.dataset.eventParticipantsCount} peserta)`
+            : `${record.dataset.eventParticipantsCount || '0'} peserta`,
+        source: record.dataset.eventSource,
+        status: record.dataset.eventStatus,
+        description: record.dataset.eventDescription || 'Tidak ada deskripsi.',
+    };
+
+    Object.entries(fields).forEach(([name, value]) => {
+        const field = dialog.querySelector(`[data-event-detail-field="${name}"]`);
+        if (field) field.textContent = value || '—';
+    });
+
+    const meetingLink = dialog.querySelector('[data-event-detail-meeting]');
+    if (meetingLink instanceof HTMLAnchorElement) {
+        const meetingUrl = record.dataset.eventMeetingUrl || '';
+        let isSafeMeetingUrl = false;
+
+        if (meetingUrl !== '') {
+            try {
+                const parsedUrl = new URL(meetingUrl);
+                isSafeMeetingUrl = ['http:', 'https:'].includes(parsedUrl.protocol);
+            } catch {
+                isSafeMeetingUrl = false;
+            }
+        }
+
+        meetingLink.href = isSafeMeetingUrl ? meetingUrl : '#';
+        meetingLink.hidden = !isSafeMeetingUrl;
+    }
+
+    openDialog(dialog.id);
+});
 
 function closeDrawer() {
     if (!drawer || !drawerBackdrop) return;
@@ -411,7 +565,17 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('change', (event) => {
     const target = event.target;
+    if (target instanceof HTMLInputElement && target.closest('[data-task-status-form]')) {
+        updateTaskStatusPreview(target.closest('[data-task-status-form]'));
+        return;
+    }
+
     if (!(target instanceof HTMLSelectElement)) return;
+
+    if (target.closest('[data-task-status-form]')) {
+        updateTaskStatusPreview(target.closest('[data-task-status-form]'));
+        return;
+    }
 
     if (target.id === 'branches-page-size') {
         submitFilters(target.form);
@@ -443,6 +607,10 @@ document.addEventListener('change', (event) => {
 
 document.addEventListener('input', (event) => {
     const target = event.target;
+
+    if (target instanceof HTMLInputElement && target.closest('[data-task-status-form]')) {
+        updateTaskStatusPreview(target.closest('[data-task-status-form]'));
+    }
 
     if (target instanceof HTMLInputElement
         && target.type === 'date'
