@@ -131,12 +131,15 @@ class ScheduleController extends Controller
                 }
 
                 if ($user->branch_id === null) {
-                    $query->whereRaw('1 = 0');
+                    $query->where('role', 'super_admin');
 
                     return;
                 }
 
-                $query->where('branch_id', $user->branch_id);
+                $query->where(function (Builder $participants) use ($user): void {
+                    $participants->where('branch_id', $user->branch_id)
+                        ->orWhere('role', 'super_admin');
+                });
             })
             ->when(filled($filters['q'] ?? null), function ($query) use ($filters): void {
                 $search = '%'.mb_strtolower(trim($filters['q'])).'%';

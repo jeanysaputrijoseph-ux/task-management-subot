@@ -61,7 +61,12 @@ class CalendarEventControllerTest extends TestCase
             ->assertSee('schedule-calendar__weekdays', false)
             ->assertSee('schedule-calendar__grid', false)
             ->assertSee('schedule-agenda', false)
-            ->assertSee('Agenda tugas, rapat, dan jadwal pribadi Anda.')
+            ->assertSee('Agenda tanggal terpilih')
+            ->assertSee('Agenda Hari Ini')
+            ->assertSee('Jadwal Minggu Ini')
+            ->assertSee('Tenggat Hari Ini')
+            ->assertSee('Semua sumber')
+            ->assertSee('Status jadwal')
             ->assertSeeInOrder([
                 '<h1 id="schedule-title">Jadwal</h1>',
                 '<p class="welcome-card__meta schedule-header__description">',
@@ -70,9 +75,8 @@ class CalendarEventControllerTest extends TestCase
             ->assertDontSee('welcome-card__divider', false)
             ->assertSee('schedule-connection__badge is-disconnected', false)
             ->assertSee('calendar_month', false)
-            ->assertSee('Sinkronkan jadwal Sukarobot agar agenda mudah dipantau di Google Calendar.')
             ->assertSee('google-calendar-connect-button', false)
-            ->assertSee('Hubungkan Google Calendar');
+            ->assertSee('Hubungkan');
     }
 
     public function test_schedule_page_shows_connected_google_calendar_details(): void
@@ -93,8 +97,105 @@ class CalendarEventControllerTest extends TestCase
             ->assertSee('Terhubung')
             ->assertSee('calendar@example.com')
             ->assertSee('Belum pernah disinkronkan')
-            ->assertSee('Kelola di Pengaturan')
+            ->assertSee('Kelola Google Calendar di Pengaturan')
             ->assertDontSee('google-calendar-connect-button', false);
+    }
+
+    public function test_schedule_filters_support_status_source_and_search_together(): void
+    {
+        $this->travelTo(Carbon::parse('2026-06-15 09:00:00'));
+
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $start = now()->addDay()->setTime(10, 0);
+        $manualEvent = CalendarEvent::query()->create([
+            'created_by' => $admin->id,
+            'owner_id' => $admin->id,
+            'source' => 'manual',
+            'event_type' => 'meeting',
+            'visibility' => 'private',
+            'title' => 'Prioritas cabang',
+            'starts_at' => $start,
+            'ends_at' => $start->copy()->addHour(),
+            'timezone' => 'Asia/Jakarta',
+        ]);
+        CalendarEvent::query()->create([
+            'created_by' => $admin->id,
+            'owner_id' => $admin->id,
+            'source' => 'google',
+            'event_type' => 'meeting',
+            'visibility' => 'private',
+            'title' => 'Prioritas Google',
+            'starts_at' => $start,
+            'ends_at' => $start->copy()->addHour(),
+            'timezone' => 'Asia/Jakarta',
+        ]);
+        CalendarEvent::query()->create([
+            'created_by' => $admin->id,
+            'owner_id' => $admin->id,
+            'source' => 'manual',
+            'event_type' => 'meeting',
+            'visibility' => 'private',
+            'title' => 'Prioritas dibatalkan',
+            'starts_at' => $start,
+            'ends_at' => $start->copy()->addHour(),
+            'timezone' => 'Asia/Jakarta',
+            'cancelled_at' => now(),
+        ]);
+
+        $this->actingAs($admin)
+            ->getJson(route('schedule.events.index', [
+                'start' => $start->toDateString(),
+                'end' => $start->toDateString(),
+                'source' => 'manual',
+                'q' => 'Prioritas',
+                'schedule_status' => 'scheduled',
+            ]))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $manualEvent->id);
+
+        $this->getJson(route('schedule.events.index', [
+            'start' => $start->toDateString(),
+            'end' => $start->toDateString(),
+            'source' => 'google',
+            'q' => 'Prioritas',
+        ]))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.source', 'google');
+
+        $this->getJson(route('schedule.events.index', [
+            'start' => $start->toDateString(),
+            'end' => $start->toDateString(),
+            'schedule_status' => 'cancelled',
+        ]))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.title', 'Prioritas dibatalkan');
+    }
+
+    public function test_schedule_rejects_non_web_meeting_urls(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $start = now()->addDay()->setTime(10, 0);
+
+        $this->actingAs($admin)
+            ->postJson(route('schedule.events.store'), [
+                'title' => 'Jadwal dengan URL tidak aman',
+                'event_type' => 'meeting',
+                'meeting_url' => 'javascript:alert(1)',
+                'is_all_day' => false,
+                'starts_at' => $start->format('Y-m-d\TH:i'),
+                'ends_at' => $start->copy()->addHour()->format('Y-m-d\TH:i'),
+                'timezone' => 'Asia/Jakarta',
+                'participant_ids' => [],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['meeting_url']);
+
+        $this->assertDatabaseMissing('calendar_events', [
+            'title' => 'Jadwal dengan URL tidak aman',
+        ]);
     }
 
     public function test_schedule_filters_combine_with_participants_and_date_range(): void
@@ -925,6 +1026,50 @@ class CalendarEventControllerTest extends TestCase
             ->assertJsonPath('data.0.id', $admin->id);
     }
 
+    public function test_staff_can_invite_and_filter_a_super_admin_participant(): void
+    {
+        $branch = $this->createTestBranch('Bandung');
+        $staff = User::factory()->create(['role' => 'staff', 'branch_id' => $branch->id]);
+        $superAdmin = User::factory()->create([
+            'role' => 'super_admin',
+            'name' => 'Super Admin Undangan',
+            'username' => 'schedule-superadmin-invite',
+        ]);
+        $start = now()->addDay()->setTime(14, 0);
+
+        $this->actingAs($staff)
+            ->getJson(route('schedule.participants.index', ['q' => 'schedule-superadmin-invite']))
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $superAdmin->id);
+
+        $created = $this->postJson(route('schedule.events.store'), [
+            'title' => 'Jadwal bersama Super Admin',
+            'event_type' => 'meeting',
+            'is_all_day' => false,
+            'starts_at' => $start->format('Y-m-d\TH:i'),
+            'ends_at' => $start->copy()->addHour()->format('Y-m-d\TH:i'),
+            'timezone' => 'Asia/Jakarta',
+            'participant_ids' => [$superAdmin->id],
+        ])
+            ->assertCreated()
+            ->assertJsonPath('event.title', 'Jadwal bersama Super Admin');
+
+        $eventId = $created->json('event.id');
+        $this->assertDatabaseHas('calendar_event_user', [
+            'calendar_event_id' => $eventId,
+            'user_id' => $superAdmin->id,
+        ]);
+
+        $this->getJson(route('schedule.events.index', [
+            'start' => $start->toDateString(),
+            'end' => $start->toDateString(),
+            'participant_ids' => [$superAdmin->id],
+        ]))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $eventId);
+    }
+
     public function test_branch_admin_creates_shared_event_for_users_in_their_branch(): void
     {
         $branch = $this->createTestBranch('Cirebon');
@@ -1431,6 +1576,13 @@ class CalendarEventControllerTest extends TestCase
         $this->assertTrue($event->is_all_day);
         $this->assertSame('2026-12-15', $event->start_date?->toDateString());
         $this->assertSame('2026-12-15', $event->end_date?->toDateString());
+        $this->actingAs($admin)
+            ->getJson(route('schedule.events.index', [
+                'start' => $event->start_date->toDateString(),
+                'end' => $event->end_date->toDateString(),
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.0.task_id', $task->id);
 
         $newDeadline = Carbon::parse('2026-12-16 15:00:00');
         $workflow = app(TaskAssignmentWorkflowService::class);

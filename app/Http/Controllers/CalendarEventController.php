@@ -26,6 +26,9 @@ class CalendarEventController extends Controller
             'start' => ['nullable', 'date_format:Y-m-d'],
             'end' => ['nullable', 'date_format:Y-m-d'],
             'event_type' => ['nullable', Rule::in([...CalendarEvent::EVENT_TYPES, 'task_deadline'])],
+            'schedule_status' => ['nullable', Rule::in(['active', 'scheduled', 'completed', 'cancelled', 'all'])],
+            'source' => ['nullable', Rule::in(['manual', 'task', 'google'])],
+            'q' => ['nullable', 'string', 'max:100'],
             'sync_status' => ['nullable', Rule::in(['synced', 'pending', 'failed', 'not_connected'])],
             'branch_id' => $user->isSuperAdmin() && $branchContext === null
                 ? ['nullable', 'integer', Rule::exists('branches', 'id')]
@@ -44,14 +47,20 @@ class CalendarEventController extends Controller
         ]);
         $participantIds = $dates['participant_ids'] ?? [];
         if (! $user->isSuperAdmin() && ! $user->isBranchAdmin() && $participantIds !== []) {
-            $hasParticipantOutsideBranch = $user->branch_id === null
-                || User::query()
-                    ->whereIn('id', $participantIds)
-                    ->where(function ($participants) use ($user): void {
-                        $participants->whereNull('branch_id')
-                            ->orWhere('branch_id', '!=', $user->branch_id);
-                    })
-                    ->exists();
+            $hasParticipantOutsideBranch = User::query()
+                ->whereIn('id', $participantIds)
+                ->where('role', '!=', 'super_admin')
+                ->where(function (Builder $participants) use ($user): void {
+                    if ($user->branch_id === null) {
+                        $participants->whereNull('branch_id');
+
+                        return;
+                    }
+
+                    $participants->whereNull('branch_id')
+                        ->orWhere('branch_id', '!=', $user->branch_id);
+                })
+                ->exists();
             if ($hasParticipantOutsideBranch) {
                 $events->recordAccessDenied($user, $branchContext, null, 'filter_by_external_participant');
                 throw ValidationException::withMessages([
@@ -99,6 +108,11 @@ class CalendarEventController extends Controller
         $query = CalendarEvent::query()
             ->with(['creator', 'owner', 'branch', 'branches', 'participants', 'taskAssignee.task', 'syncs'])
             ->visibleTo($user, $branchContext)
+            ->when(isset($dates['source']), fn (Builder $events): Builder => $events->where('source', $dates['source']))
+            ->when(
+                filled($dates['q'] ?? null),
+                fn (Builder $events): Builder => $events->where('title', 'like', '%'.trim($dates['q']).'%'),
+            )
             ->where(function ($query) use ($start, $end): void {
                 $query->where(function ($allDay) use ($start, $end): void {
                     $allDay->where('is_all_day', true)
@@ -167,6 +181,15 @@ class CalendarEventController extends Controller
             ->orderBy('starts_at')
             ->get()
             ->filter(fn (CalendarEvent $event): bool => $user->can('view', $event))
+            ->filter(function (CalendarEvent $event) use ($dates): bool {
+                $status = $dates['schedule_status'] ?? 'active';
+
+                return match ($status) {
+                    'all' => true,
+                    'active' => $event->cancelled_at === null,
+                    default => $this->scheduleStatus($event) === $status,
+                };
+            })
             ->values()
             ->map(fn (CalendarEvent $event): array => $this->resource($event, $user, $isConnected));
 
@@ -263,7 +286,7 @@ class CalendarEventController extends Controller
             'title' => ['required', 'string', 'max:255'],
             'event_type' => ['required', Rule::in(CalendarEvent::EVENT_TYPES)],
             'description' => ['nullable', 'string', 'max:20000'],
-            'meeting_url' => ['nullable', 'url', 'max:2048'],
+            'meeting_url' => ['nullable', 'url:http,https', 'max:2048'],
             'is_all_day' => ['required', 'boolean'],
             'starts_at' => ['nullable', Rule::requiredIf(! $allDay), 'date'],
             'ends_at' => ['nullable', Rule::requiredIf(! $allDay), 'date', 'after:starts_at'],
@@ -315,17 +338,24 @@ class CalendarEventController extends Controller
             $participantsQuery = User::query()
                 ->whereIn('id', $participantIds)
                 ->where(function ($query) use ($actor): void {
-                    $query->whereNull('branch_id');
-                    if (! $actor->isBranchAdmin()) {
-                        $query->orWhere('branch_id', '!=', $actor->branch_id);
+                    if ($actor->isBranchAdmin()) {
+                        $query->whereNull('branch_id');
+
+                        return;
                     }
+
+                    $query->where('role', '!=', 'super_admin')
+                        ->where(function ($branch) use ($actor): void {
+                            $branch->whereNull('branch_id')
+                                ->orWhere('branch_id', '!=', $actor->branch_id);
+                        });
                 });
             if ($participantsQuery->exists()) {
                 $events->recordAccessDenied($actor, $branchContext, null, 'invite_unauthorized_participant');
                 throw ValidationException::withMessages([
                     'participant_ids' => $actor->isBranchAdmin()
                         ? 'Peserta harus terdaftar pada cabang.'
-                        : 'Peserta harus berada di cabang Anda.',
+                        : 'Peserta harus berada di cabang Anda atau merupakan Super Admin.',
                 ]);
             }
         }
@@ -397,6 +427,7 @@ class CalendarEventController extends Controller
                 || ($viewer->branch_id !== null
                     && $participant->branch_id !== null
                     && (int) $participant->branch_id === (int) $viewer->branch_id)
+                || $participant->isSuperAdmin()
                 || (int) $participant->id === (int) $viewer->id)
             ->map(static fn (User $participant): array => [
                 'id' => $participant->id,
@@ -437,6 +468,7 @@ class CalendarEventController extends Controller
                     ? $event->branches->pluck('name')->implode(', ')
                     : $event->branch?->name),
             'task_assignee_id' => $event->task_assignee_id,
+            'task_id' => $event->taskAssignee?->task?->id,
             'sync_status' => $this->syncStatus($event, $viewer, $isConnected),
             'can_update' => $event->cancelled_at === null
                 && $viewer->can('update', $event)

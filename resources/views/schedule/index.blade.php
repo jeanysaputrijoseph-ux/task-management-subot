@@ -12,6 +12,7 @@
         data-store-url="{{ route('schedule.events.store') }}"
         data-update-url="{{ route('schedule.events.update', '__EVENT__') }}"
         data-delete-url="{{ route('schedule.events.destroy', '__EVENT__') }}"
+        data-tasks-url="{{ route('tasks.index') }}"
         data-timezone="{{ $timezone }}"
         data-current-user-id="{{ auth()->id() }}"
         data-selected-branch="{{ $selectedBranchId }}"
@@ -42,8 +43,12 @@
                     <span class="material-symbols-outlined" aria-hidden="true">calendar_month</span>
                     @if ($contextBranch)
                         Jadwal yang diselenggarakan oleh cabang {{ $contextBranch->name }}.
+                    @elseif (auth()->user()->isSuperAdmin())
+                        Kelola agenda, rapat, dan tenggat seluruh cabang.
+                    @elseif (auth()->user()->isBranchAdmin())
+                        Kelola agenda cabang dan jadwal bersama tim Anda.
                     @else
-                        Agenda tugas, rapat, dan jadwal pribadi Anda.
+                        Atur jadwal pribadi dan agenda bersama yang mengundang Anda.
                     @endif
                 </p>
             </div>
@@ -52,15 +57,6 @@
                     <span class="material-symbols-outlined" aria-hidden="true">add</span>
                     Buat Jadwal
                 </button>
-                @if ($connection && ! $contextBranch)
-                    <form method="POST" action="{{ route('schedule.google.sync') }}">
-                        @csrf
-                        <button class="button button--outline-neutral" type="submit">
-                            <span class="material-symbols-outlined" aria-hidden="true">sync</span>
-                            Sinkronkan
-                        </button>
-                    </form>
-                @endif
             </div>
         </section>
 
@@ -110,191 +106,210 @@
             </nav>
         @endif
 
-        @unless ($contextBranch)
-        <section class="card schedule-connection" aria-label="Status Google Calendar">
-            <div class="schedule-connection__main">
-                <span class="schedule-connection__icon" aria-hidden="true">
-                    <span class="material-symbols-outlined">calendar_month</span>
-                </span>
-                <div class="schedule-connection__copy">
-                    <div class="schedule-connection__title-row">
-                        <strong>Google Calendar</strong>
-                        @if ($connection)
-                            <span class="schedule-connection__badge is-connected">
-                                <span class="schedule-connection__badge-dot" aria-hidden="true"></span>
-                                Terhubung
-                            </span>
-                        @endif
-                    </div>
-                    @unless ($connection)
-                        <p>Sinkronkan jadwal Sukarobot agar agenda mudah dipantau di Google Calendar.</p>
-                    @endunless
-                    @if ($connection)
-                        <p class="schedule-connection__details">
-                            <span class="material-symbols-outlined" aria-hidden="true">account_circle</span>
-                            <span>{{ $connection->email }}</span>
-                            <span class="schedule-connection__details-separator" aria-hidden="true">·</span>
-                            <span class="material-symbols-outlined" aria-hidden="true">schedule</span>
-                            <span>
-                                @if ($connection->last_synced_at)
-                                    Sinkron terakhir {{ $connection->last_synced_at->locale('id')->diffForHumans() }}
-                                @else
-                                    Belum pernah disinkronkan
-                                @endif
-                            </span>
-                        </p>
-                        @if ($connection->last_sync_error)
-                            <p class="schedule-connection__error" role="status">{{ $connection->last_sync_error }}</p>
-                        @endif
-                    @endif
-                </div>
-            </div>
-            <div class="schedule-connection__actions">
-                @if ($connection)
-                    <a class="button button--outline-neutral" href="{{ route('settings.index') }}">Kelola di Pengaturan</a>
-                @else
-                    <a class="button google-calendar-connect-button" href="{{ route('schedule.google.connect') }}">
-                        <span class="material-symbols-outlined" aria-hidden="true">calendar_add_on</span>
-                        Hubungkan Google Calendar
-                    </a>
-                @endif
-            </div>
-        </section>
-        @endunless
-
         <section class="card schedule-toolbar" aria-label="Filter jadwal">
-            <div class="schedule-toolbar__filters">
-                <label class="schedule-filter">
-                    <span>Jenis Jadwal</span>
-                    <select class="field-control" id="schedule-event-type-filter">
-                        <option value="">Semua jenis</option>
-                        <option value="meeting">Rapat</option>
-                        <option value="briefing">Pengarahan</option>
-                        <option value="training">Pelatihan</option>
-                        <option value="agenda">Agenda</option>
-                        <option value="personal">Pribadi</option>
-                        <option value="task_deadline">Tenggat Tugas</option>
-                    </select>
-                </label>
-                <div class="schedule-filter">
-                    <span>Peserta</span>
-                    <div class="schedule-multi-select schedule-participant-filter" id="schedule-participant-filter">
-                        <div class="schedule-participant-filter__control">
-                            <span class="material-symbols-outlined schedule-multi-select__search-icon" aria-hidden="true">search</span>
-                            <input
-                                class="field-control"
-                                id="schedule-participant-filter-search"
-                                type="search"
-                                maxlength="100"
-                                autocomplete="off"
-                                placeholder="Cari nama atau nama pengguna"
-                                aria-label="Cari peserta atau nama pengguna"
-                                aria-controls="schedule-participant-filter-results"
-                                aria-autocomplete="list"
-                                aria-expanded="false"
-                                role="combobox"
-                            >
-                        </div>
-                        <div
-                            class="schedule-multi-select__panel schedule-participant-filter__panel"
-                            id="schedule-participant-filter-panel"
-                            hidden
-                        >
-                            <div
-                                class="schedule-participant-results"
-                                id="schedule-participant-filter-results"
-                                role="group"
-                                aria-label="Hasil pencarian peserta"
-                            ></div>
-                            <div
-                                class="schedule-participant-selected"
-                                id="schedule-participant-filter-selected"
-                                aria-live="polite"
-                            ></div>
-                        </div>
-                    </div>
-                </div>
-                <label class="schedule-filter">
-                    <span>Tanggal mulai</span>
-                    <input class="field-control" id="schedule-range-start" type="date">
-                </label>
-                <label class="schedule-filter">
-                    <span>Tanggal akhir</span>
-                    <input class="field-control" id="schedule-range-end" type="date">
-                </label>
-            </div>
-            <div class="schedule-toolbar__filter-controls">
-                <details class="schedule-more-filters" id="schedule-more-filters" @if ($selectedBranchId) open @endif>
-                    <summary>
-                        <span>Filter lainnya</span>
-                        <span class="schedule-more-filters__count" id="schedule-more-filter-count" hidden></span>
-                    </summary>
-                    <div class="schedule-more-filters__panel">
-                        @if ($canFilterCreator)
+            <div class="schedule-toolbar__main-row">
+                <div class="schedule-toolbar__quick-filters">
+                    @if ($isSuperAdmin && ! $contextBranch)
+                        <label class="schedule-filter schedule-filter--inline">
+                            <span class="sr-only">Cabang</span>
+                            <select class="field-control" id="schedule-branch-filter" aria-label="Filter cabang">
+                                <option value="">Seluruh cabang</option>
+                                @foreach ($branches as $branch)
+                                    <option value="{{ $branch->id }}" @selected((string) $selectedBranchId === (string) $branch->id)>
+                                        {{ $branch->name }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </label>
+                    @endif
+                    <label class="schedule-filter schedule-filter--inline">
+                        <span class="sr-only">Jenis Jadwal</span>
+                        <select class="field-control" id="schedule-event-type-filter" aria-label="Filter jenis jadwal">
+                            <option value="">Semua jenis</option>
+                            <option value="meeting">Rapat</option>
+                            <option value="briefing">Pengarahan</option>
+                            <option value="training">Pelatihan</option>
+                            <option value="agenda">Agenda</option>
+                            <option value="personal">Pribadi</option>
+                            <option value="task_deadline">Tenggat Tugas</option>
+                        </select>
+                    </label>
+                    <details class="schedule-more-filters" id="schedule-more-filters">
+                        <summary aria-label="Buka filter lainnya">
+                            <span>Filter lainnya</span>
+                            <span class="schedule-more-filters__count" id="schedule-more-filter-count" hidden></span>
+                            <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+                        </summary>
+                        <div class="schedule-more-filters__panel">
+                            <label class="schedule-filter">
+                                <span>Cari kegiatan</span>
+                                <input class="field-control" id="schedule-search-filter" type="search" maxlength="100" placeholder="Nama kegiatan">
+                            </label>
                             <div class="schedule-filter">
-                                <span>Pembuat Jadwal</span>
-                                <details class="schedule-creator-select" id="schedule-creator-filter">
-                                    <summary class="field-control schedule-multi-select__summary">
-                                        <span class="schedule-multi-select__label" id="schedule-creator-filter-label">Semua pembuat</span>
-                                        <span class="material-symbols-outlined schedule-multi-select__chevron" aria-hidden="true">expand_more</span>
-                                    </summary>
-                                    <div class="schedule-multi-select__panel">
-                                        <label class="sr-only" for="schedule-creator-filter-search">Cari pembuat berdasarkan nama atau nama pengguna</label>
+                                <span>Peserta</span>
+                                <div class="schedule-multi-select schedule-participant-filter" id="schedule-participant-filter">
+                                    <div class="schedule-participant-filter__control">
+                                        <span class="material-symbols-outlined schedule-multi-select__search-icon" aria-hidden="true">search</span>
                                         <input
                                             class="field-control"
-                                            id="schedule-creator-filter-search"
+                                            id="schedule-participant-filter-search"
                                             type="search"
                                             maxlength="100"
                                             autocomplete="off"
                                             placeholder="Cari nama atau nama pengguna"
-                                            aria-controls="schedule-creator-filter-results"
+                                            aria-label="Cari peserta atau nama pengguna"
+                                            aria-controls="schedule-participant-filter-results"
+                                            aria-autocomplete="list"
+                                            aria-expanded="false"
+                                            role="combobox"
                                         >
+                                    </div>
+                                    <div
+                                        class="schedule-multi-select__panel schedule-participant-filter__panel"
+                                        id="schedule-participant-filter-panel"
+                                        hidden
+                                    >
                                         <div
-                                            class="schedule-creator-results"
-                                            id="schedule-creator-filter-results"
+                                            class="schedule-participant-results"
+                                            id="schedule-participant-filter-results"
                                             role="group"
-                                            aria-label="Hasil pencarian pembuat jadwal"
+                                            aria-label="Hasil pencarian peserta"
                                         ></div>
                                         <div
-                                            class="schedule-creator-selected"
-                                            id="schedule-creator-filter-selected"
+                                            class="schedule-participant-selected"
+                                            id="schedule-participant-filter-selected"
                                             aria-live="polite"
                                         ></div>
                                     </div>
-                                </details>
+                                </div>
                             </div>
-                        @endif
-                        <label class="schedule-filter">
-                            <span>Status Sinkronisasi Google Calendar</span>
-                            <select class="field-control" id="schedule-sync-filter">
-                                <option value="">Semua status</option>
-                                <option value="synced">Tersinkron</option>
-                                <option value="pending">Menunggu</option>
-                                <option value="failed">Gagal</option>
-                                <option value="not_connected">Belum Terhubung</option>
-                            </select>
-                        </label>
-                        @if ($isSuperAdmin && ! $contextBranch)
+                            @if ($canFilterCreator)
+                                <div class="schedule-filter">
+                                    <span>Pembuat Jadwal</span>
+                                    <details class="schedule-creator-select" id="schedule-creator-filter">
+                                        <summary class="field-control schedule-multi-select__summary">
+                                            <span class="schedule-multi-select__label" id="schedule-creator-filter-label">Semua pembuat</span>
+                                            <span class="material-symbols-outlined schedule-multi-select__chevron" aria-hidden="true">expand_more</span>
+                                        </summary>
+                                        <div class="schedule-multi-select__panel">
+                                            <label class="sr-only" for="schedule-creator-filter-search">Cari pembuat berdasarkan nama atau nama pengguna</label>
+                                            <input
+                                                class="field-control"
+                                                id="schedule-creator-filter-search"
+                                                type="search"
+                                                maxlength="100"
+                                                autocomplete="off"
+                                                placeholder="Cari nama atau nama pengguna"
+                                                aria-controls="schedule-creator-filter-results"
+                                            >
+                                            <div
+                                                class="schedule-creator-results"
+                                                id="schedule-creator-filter-results"
+                                                role="group"
+                                                aria-label="Hasil pencarian pembuat jadwal"
+                                            ></div>
+                                            <div
+                                                class="schedule-creator-selected"
+                                                id="schedule-creator-filter-selected"
+                                                aria-live="polite"
+                                            ></div>
+                                        </div>
+                                    </details>
+                                </div>
+                            @endif
                             <label class="schedule-filter">
-                                <span>Cabang</span>
-                                <select class="field-control" id="schedule-branch-filter">
-                                    <option value="">Semua cabang</option>
-                                    @foreach ($branches as $branch)
-                                        <option value="{{ $branch->id }}" @selected((string) $selectedBranchId === (string) $branch->id)>
-                                            {{ $branch->name }}
-                                        </option>
-                                    @endforeach
+                                <span>Status jadwal</span>
+                                <select class="field-control" id="schedule-status-filter">
+                                    <option value="active">Tidak dibatalkan</option>
+                                    <option value="scheduled">Terjadwal</option>
+                                    <option value="completed">Selesai</option>
+                                    <option value="cancelled">Dibatalkan</option>
+                                    <option value="all">Semua status</option>
                                 </select>
                             </label>
-                        @endif
-                    </div>
-                </details>
-                <div class="schedule-toolbar__filter-actions">
-                    <button class="button button--outline-neutral reset-button" type="button" data-action="reset-filters">
-                        <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>
-                        Atur Ulang Filter
-                    </button>
+                            <label class="schedule-filter">
+                                <span>Sumber jadwal</span>
+                                <select class="field-control" id="schedule-source-filter">
+                                    <option value="">Semua sumber</option>
+                                    <option value="manual">Sukarobot</option>
+                                    <option value="task">Manajemen Tugas</option>
+                                    <option value="google">Google Calendar</option>
+                                </select>
+                            </label>
+                            <label class="schedule-filter">
+                                <span>Tanggal mulai</span>
+                                <input class="field-control" id="schedule-range-start" type="date">
+                            </label>
+                            <label class="schedule-filter">
+                                <span>Tanggal akhir</span>
+                                <input class="field-control" id="schedule-range-end" type="date">
+                            </label>
+                            <label class="schedule-filter">
+                                <span>Status Sinkronisasi Google Calendar</span>
+                                <select class="field-control" id="schedule-sync-filter">
+                                    <option value="">Semua status</option>
+                                    <option value="synced">Tersinkron</option>
+                                    <option value="pending">Menunggu</option>
+                                    <option value="failed">Gagal</option>
+                                    <option value="not_connected">Belum Terhubung</option>
+                                </select>
+                            </label>
+                            <div class="schedule-toolbar__filter-actions">
+                                <button class="button button--outline-neutral reset-button" type="button" data-action="reset-filters">
+                                    <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>
+                                    Atur Ulang Filter
+                                </button>
+                            </div>
+                        </div>
+                    </details>
                 </div>
+                @unless ($contextBranch)
+                    <div class="schedule-toolbar__google">
+                        <span class="schedule-connection__badge {{ $connection ? 'is-connected' : 'is-disconnected' }}">
+                            <span class="schedule-connection__badge-dot" aria-hidden="true"></span>
+                            Google Calendar · {{ $connection ? 'Terhubung' : 'Belum terhubung' }}
+                        </span>
+                        <details class="schedule-google-actions">
+                            <summary aria-label="Aksi Google Calendar" title="Aksi Google Calendar">
+                                <span class="material-symbols-outlined" aria-hidden="true">more_horiz</span>
+                            </summary>
+                            <div class="schedule-google-actions__panel">
+                                @if ($connection)
+                                    <p class="schedule-connection__details">
+                                        <span>{{ $connection->email }}</span>
+                                        <span>
+                                            @if ($connection->last_synced_at)
+                                                Sinkron terakhir {{ $connection->last_synced_at->locale('id')->diffForHumans() }}
+                                            @else
+                                                Belum pernah disinkronkan
+                                            @endif
+                                        </span>
+                                    </p>
+                                    @if ($connection->last_sync_error)
+                                        <p class="schedule-connection__error" role="status">{{ $connection->last_sync_error }}</p>
+                                    @endif
+                                    <form method="POST" action="{{ route('schedule.google.sync') }}">
+                                        @csrf
+                                        <button class="button button--outline-neutral" type="submit">
+                                            <span class="material-symbols-outlined" aria-hidden="true">sync</span>
+                                            Sinkronkan
+                                        </button>
+                                    </form>
+                                    <a class="button button--outline-neutral" href="{{ route('settings.index') }}" aria-label="Kelola Google Calendar di Pengaturan" title="Pengaturan Google Calendar">
+                                        <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+                                        Pengaturan
+                                    </a>
+                                @else
+                                    <p class="schedule-connection__details">Hubungkan kalender untuk melihat status sinkronisasi.</p>
+                                    <a class="button button--orange google-calendar-connect-button" href="{{ route('schedule.google.connect') }}">
+                                        <span class="material-symbols-outlined" aria-hidden="true">calendar_add_on</span>
+                                        Hubungkan Google Calendar
+                                    </a>
+                                @endif
+                            </div>
+                        </details>
+                    </div>
+                @endunless
             </div>
             <div class="schedule-active-filters" id="schedule-active-filters" aria-live="polite" hidden>
                 <strong>Filter aktif:</strong>
@@ -302,65 +317,95 @@
             </div>
         </section>
 
-        <section class="card schedule-navigation-card" aria-label="Navigasi kalender">
-            <div class="schedule-toolbar__navigation">
-                <div class="schedule-period">
-                    <button class="icon-button" type="button" data-action="previous-period" aria-label="Periode sebelumnya">
-                        <span class="material-symbols-outlined" aria-hidden="true">chevron_left</span>
-                    </button>
-                    <h2 id="schedule-period-title" aria-live="polite"></h2>
-                    <button class="icon-button" type="button" data-action="next-period" aria-label="Periode berikutnya">
-                        <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
-                    </button>
-                    <button class="button button--outline-neutral" type="button" data-action="today">Hari ini</button>
-                </div>
-                <div class="schedule-view-switch" role="group" aria-label="Tampilan kalender">
-                    <button type="button" data-view="month" aria-pressed="true">Bulan</button>
-                    <button type="button" data-view="week" aria-pressed="false">Minggu</button>
-                    <button type="button" data-view="day" aria-pressed="false">Hari</button>
-                    <button type="button" data-view="agenda" aria-pressed="false">Agenda</button>
-                </div>
-            </div>
+        <section class="schedule-summary-grid" aria-label="Ringkasan aktivitas">
+            <article class="schedule-summary-card">
+                <span class="schedule-summary-card__label">Agenda Hari Ini</span>
+                <strong id="schedule-today-count">—</strong>
+            </article>
+            <article class="schedule-summary-card schedule-summary-card--teal">
+                <span class="schedule-summary-card__label">Jadwal Minggu Ini</span>
+                <strong id="schedule-week-count">—</strong>
+            </article>
+            <article class="schedule-summary-card schedule-summary-card--orange">
+                <span class="schedule-summary-card__label">Tenggat Hari Ini</span>
+                <strong id="schedule-deadline-count">—</strong>
+            </article>
         </section>
 
         <p class="schedule-alert" id="schedule-alert" role="alert" hidden></p>
-        <section class="card schedule-calendar" aria-label="Kalender jadwal">
-            <div class="schedule-empty-state" id="schedule-empty-state" hidden aria-live="polite">
-                <span class="material-symbols-outlined" aria-hidden="true">event_busy</span>
-                <div>
-                    <strong id="schedule-empty-title"></strong>
-                    <p id="schedule-empty-description"></p>
-                    <button class="button button--outline-neutral reset-button" type="button" data-action="reset-filters" hidden>
-                        <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>
-                        Atur Ulang Filter
-                    </button>
-                </div>
+        <section class="schedule-workspace" aria-label="Calendar Workspace">
+            <div class="schedule-workspace__calendar-column">
+                <section class="card schedule-calendar" aria-label="Kalender jadwal">
+                    <header class="schedule-calendar__header" aria-label="Navigasi kalender">
+                        <div class="schedule-period">
+                            <button class="icon-button" type="button" data-action="previous-period" aria-label="Periode sebelumnya">
+                                <span class="material-symbols-outlined" aria-hidden="true">chevron_left</span>
+                            </button>
+                            <h2 id="schedule-period-title" aria-live="polite"></h2>
+                            <button class="icon-button" type="button" data-action="next-period" aria-label="Periode berikutnya">
+                                <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+                            </button>
+                            <button class="button button--outline-neutral" type="button" data-action="today">Hari ini</button>
+                        </div>
+                        <div class="schedule-view-switch" role="group" aria-label="Tampilan kalender">
+                            <button type="button" data-view="month" aria-pressed="true">Bulan</button>
+                            <button type="button" data-view="week" aria-pressed="false">Minggu</button>
+                            <button type="button" data-view="day" aria-pressed="false">Hari</button>
+                            <button type="button" data-view="agenda" aria-pressed="false">Agenda</button>
+                        </div>
+                    </header>
+                    <div class="schedule-empty-state" id="schedule-empty-state" hidden aria-live="polite">
+                        <span class="material-symbols-outlined" aria-hidden="true">event_busy</span>
+                        <div>
+                            <strong id="schedule-empty-title"></strong>
+                            <p id="schedule-empty-description"></p>
+                            <button class="button button--outline-neutral reset-button" type="button" data-action="reset-filters" hidden>
+                                <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>
+                                Atur Ulang Filter
+                            </button>
+                        </div>
+                    </div>
+                    <div class="schedule-calendar__weekdays" id="schedule-weekdays" aria-hidden="true"></div>
+                    <div class="schedule-calendar__grid" id="schedule-calendar-grid" aria-live="polite"></div>
+                    <div class="schedule-agenda" id="schedule-agenda" hidden></div>
+                    <div class="schedule-loading" id="schedule-loading" hidden>Memuat jadwal...</div>
+                    <div class="schedule-legend" aria-label="Legenda jenis jadwal">
+                        <span><i class="schedule-legend__swatch schedule-event--meeting"></i>Rapat</span>
+                        <span><i class="schedule-legend__swatch schedule-event--task"></i>Tenggat tugas</span>
+                        <span><i class="schedule-legend__swatch schedule-event--agenda"></i>Agenda</span>
+                        <span><i class="schedule-legend__swatch schedule-event--personal"></i>Pribadi</span>
+                        <span><i class="schedule-legend__swatch schedule-event--briefing"></i>Pengarahan</span>
+                        <span><i class="schedule-legend__swatch schedule-event--training"></i>Pelatihan</span>
+                    </div>
+                </section>
             </div>
-            <div class="schedule-calendar__weekdays" id="schedule-weekdays" aria-hidden="true"></div>
-            <div class="schedule-calendar__grid" id="schedule-calendar-grid" aria-live="polite"></div>
-            <div class="schedule-agenda" id="schedule-agenda" hidden></div>
-            <div class="schedule-loading" id="schedule-loading" hidden>Memuat jadwal...</div>
+            <aside class="card schedule-selected-agenda" aria-label="Agenda tanggal terpilih">
+                <header class="schedule-selected-agenda__header">
+                    <div>
+                        <span class="schedule-selected-agenda__eyebrow" id="schedule-selected-weekday"></span>
+                        <h2 id="schedule-selected-date"></h2>
+                        <p id="schedule-selected-count" aria-live="polite"></p>
+                    </div>
+                </header>
+                <div class="schedule-selected-agenda__items" id="schedule-selected-agenda-items" aria-live="polite"></div>
+                <footer class="schedule-selected-agenda__footer">
+                    <button class="button button--orange" type="button" data-action="add-selected-event">
+                        <span class="material-symbols-outlined" aria-hidden="true">add</span>
+                        Tambah Jadwal
+                    </button>
+                </footer>
+            </aside>
         </section>
 
-        <dialog class="schedule-dialog" id="schedule-event-dialog" aria-labelledby="schedule-event-title">
+        <dialog class="dialog task-dialog task-detail-dialog schedule-dialog schedule-event-dialog" id="schedule-event-dialog" aria-labelledby="schedule-event-title">
             <div class="schedule-event-detail">
                 <div class="schedule-event-detail__header">
                     <div class="schedule-event-detail__heading" id="schedule-event-detail-heading"></div>
-                    <div class="task-detail-header-actions schedule-dialog__header-actions">
-                        <div class="task-detail-actions">
-                            <button class="button button--primary-blue task-detail-header-action" type="button" data-action="edit-event" aria-label="Ubah atau jadwalkan ulang jadwal" title="Ubah / Jadwalkan Ulang">
-                                <span class="material-symbols-outlined" aria-hidden="true">edit</span>
-                            </button>
-                            <button class="button button--danger task-detail-header-action" type="button" data-action="delete-event" aria-label="Batalkan jadwal" title="Batalkan jadwal">
-                                <span class="material-symbols-outlined" aria-hidden="true">delete</span>
-                            </button>
-                        </div>
-                        <form method="dialog" class="schedule-dialog__close">
-                            <button class="icon-button task-detail-header-action" type="submit" aria-label="Tutup detail jadwal" title="Tutup">
-                                <span class="material-symbols-outlined" aria-hidden="true">close</span>
-                            </button>
-                        </form>
-                    </div>
+                    <form method="dialog" class="schedule-dialog__close">
+                        <button class="icon-button" type="submit" aria-label="Tutup detail jadwal" title="Tutup">
+                            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                        </button>
+                    </form>
                 </div>
             </div>
             <div id="schedule-event-detail-content"></div>
@@ -395,122 +440,139 @@
             </div>
             <form id="schedule-event-form">
                 <input type="hidden" name="event_id">
-                <div class="schedule-form-row">
-                    <label class="schedule-form-field">
-                        <span>Judul</span>
-                        <input class="field-control" name="title" type="text" maxlength="255" placeholder="Contoh: Rapat koordinasi mingguan" required>
-                    </label>
-                    <label class="schedule-form-field">
-                        <span>Jenis Jadwal</span>
-                        <select class="field-control" name="event_type" required>
-                            <option value="meeting">Rapat</option>
-                            <option value="briefing">Pengarahan</option>
-                            <option value="training">Pelatihan</option>
-                            <option value="agenda">Agenda</option>
-                            <option value="personal">Pribadi</option>
-                        </select>
-                    </label>
-                </div>
-                <label class="schedule-form-field schedule-form-field--full">
-                    <span>Deskripsi</span>
-                    <textarea class="field-control" name="description" rows="3" maxlength="20000" placeholder="Tambahkan deskripsi atau agenda jadwal"></textarea>
-                </label>
-                <label class="schedule-form-field schedule-form-field--full">
-                    <span>Tautan rapat</span>
-                    <input class="field-control" name="meeting_url" type="url" maxlength="2048" placeholder="https://">
-                </label>
-                <div class="schedule-form-row schedule-form-row--inline">
-                    <label class="schedule-form-checkbox">
-                        <input name="is_all_day" type="checkbox" value="1">
-                        <span>Sepanjang hari</span>
-                    </label>
-                    <p class="schedule-form-timezone" id="schedule-form-timezone">Zona waktu {{ $timezone }}</p>
-                </div>
-                <input type="hidden" name="timezone" value="{{ $timezone }}">
-                <div class="schedule-form-row" data-time-fields>
-                    <label class="schedule-form-field">
-                        <span>Mulai</span>
-                        <input class="field-control" id="schedule-starts-at" name="starts_at" type="datetime-local">
-                    </label>
-                    <label class="schedule-form-field">
-                        <span>Selesai</span>
-                        <input class="field-control" id="schedule-ends-at" name="ends_at" type="datetime-local">
-                    </label>
-                </div>
-                <div class="schedule-form-row" data-date-fields hidden>
-                    <label class="schedule-form-field">
-                        <span>Tanggal mulai</span>
-                        <input class="field-control" id="schedule-start-date" name="start_date" type="date">
-                    </label>
-                    <label class="schedule-form-field">
-                        <span>Tanggal selesai</span>
-                        <input class="field-control" id="schedule-end-date" name="end_date" type="date">
-                    </label>
-                </div>
-                <div class="schedule-form-row">
-                    <div class="schedule-form-field">
-                        <label for="schedule-reminder-minutes">Pengingat (menit sebelum acara)</label>
-                        <input class="field-control" id="schedule-reminder-minutes" name="reminder_minutes" type="number" min="0" max="40320" placeholder="Contoh: 15">
-                        <div class="schedule-reminder-presets" role="group" aria-label="Preset pengingat">
-                            <button type="button" data-reminder-value="">Tanpa pengingat</button>
-                            <button type="button" data-reminder-value="15">15 menit</button>
-                            <button type="button" data-reminder-value="30">30 menit</button>
-                            <button type="button" data-reminder-value="60">1 jam</button>
-                        </div>
-                    </div>
-                    @if ($isSuperAdmin && ! $contextBranch)
-                        <fieldset class="schedule-form-field schedule-form-field--full schedule-branch-picker">
-                            <legend>Cabang</legend>
-                            <label class="schedule-form-checkbox schedule-branch-picker__all" for="schedule-branch-select-all">
-                                <input id="schedule-branch-select-all" name="is_all_branches" type="checkbox" value="1" aria-controls="schedule-branch-options">
-                                <span data-select-all-branches-label>Pilih semua</span>
+                <div class="schedule-form__body">
+                    <section class="schedule-form-section" aria-labelledby="schedule-form-information-title">
+                        <h3 id="schedule-form-information-title">Informasi kegiatan</h3>
+                        <div class="schedule-form-row">
+                            <label class="schedule-form-field">
+                                <span>Judul</span>
+                                <input class="field-control" name="title" type="text" maxlength="255" placeholder="Contoh: Rapat koordinasi mingguan" required>
                             </label>
-                            <div class="schedule-branch-picker__options" id="schedule-branch-options">
-                                @foreach ($branches as $branch)
-                                    <label class="schedule-form-checkbox">
-                                        <input name="branch_ids[]" type="checkbox" value="{{ $branch->id }}">
-                                        <span>{{ $branch->name }}</span>
+                            <label class="schedule-form-field">
+                                <span>Jenis Jadwal</span>
+                                <select class="field-control" name="event_type" required>
+                                    <option value="meeting">Rapat</option>
+                                    <option value="briefing">Pengarahan</option>
+                                    <option value="training">Pelatihan</option>
+                                    <option value="agenda">Agenda</option>
+                                    <option value="personal">Pribadi</option>
+                                </select>
+                            </label>
+                        </div>
+                        <label class="schedule-form-field schedule-form-field--full">
+                            <span>Deskripsi</span>
+                            <textarea class="field-control" name="description" rows="3" maxlength="20000" placeholder="Tambahkan deskripsi atau agenda jadwal"></textarea>
+                        </label>
+                    </section>
+                    <section class="schedule-form-section" aria-labelledby="schedule-form-datetime-title">
+                        <h3 id="schedule-form-datetime-title">Tanggal dan waktu</h3>
+                        <div class="schedule-form-row schedule-form-row--inline">
+                            <label class="schedule-form-checkbox">
+                                <input name="is_all_day" type="checkbox" value="1">
+                                <span>Sepanjang hari</span>
+                            </label>
+                            <p class="schedule-form-timezone" id="schedule-form-timezone">Zona waktu {{ $timezone }}</p>
+                        </div>
+                        <input type="hidden" name="timezone" value="{{ $timezone }}">
+                        <div class="schedule-form-row" data-time-fields>
+                            <label class="schedule-form-field">
+                                <span>Mulai</span>
+                                <input class="field-control" id="schedule-starts-at" name="starts_at" type="datetime-local">
+                            </label>
+                            <label class="schedule-form-field">
+                                <span>Selesai</span>
+                                <input class="field-control" id="schedule-ends-at" name="ends_at" type="datetime-local">
+                            </label>
+                        </div>
+                        <div class="schedule-form-row" data-date-fields hidden>
+                            <label class="schedule-form-field">
+                                <span>Tanggal mulai</span>
+                                <input class="field-control" id="schedule-start-date" name="start_date" type="date">
+                            </label>
+                            <label class="schedule-form-field">
+                                <span>Tanggal selesai</span>
+                                <input class="field-control" id="schedule-end-date" name="end_date" type="date">
+                            </label>
+                        </div>
+                    </section>
+                    <section class="schedule-form-section" aria-labelledby="schedule-form-location-title">
+                        <h3 id="schedule-form-location-title">Lokasi dan tautan rapat</h3>
+                        <label class="schedule-form-field">
+                            <span>Tautan rapat</span>
+                            <input class="field-control" name="meeting_url" type="url" maxlength="2048" placeholder="https://">
+                        </label>
+                    </section>
+                    <section class="schedule-form-section" aria-labelledby="schedule-form-branches-title">
+                        <h3 id="schedule-form-branches-title">Cabang dan peserta</h3>
+                        <div class="schedule-form-row schedule-form-row--participants">
+                            @if ($isSuperAdmin && ! $contextBranch)
+                                <fieldset class="schedule-form-field schedule-form-field--full schedule-branch-picker">
+                                    <legend>Cabang</legend>
+                                    <label class="schedule-form-checkbox schedule-branch-picker__all" for="schedule-branch-select-all">
+                                        <input id="schedule-branch-select-all" name="is_all_branches" type="checkbox" value="1" aria-controls="schedule-branch-options">
+                                        <span data-select-all-branches-label>Pilih semua</span>
                                     </label>
-                                @endforeach
+                                    <div class="schedule-branch-picker__options" id="schedule-branch-options">
+                                        @foreach ($branches as $branch)
+                                            <label class="schedule-form-checkbox">
+                                                <input name="branch_ids[]" type="checkbox" value="{{ $branch->id }}">
+                                                <span>{{ $branch->name }}</span>
+                                            </label>
+                                        @endforeach
+                                    </div>
+                                    <small>Pilih satu atau beberapa cabang, atau gunakan Pilih semua untuk memilih maupun membatalkan pilihan seluruh cabang.</small>
+                                </fieldset>
+                            @endif
+                            <div class="schedule-form-field schedule-participant-field">
+                                <label for="schedule-participant-search">Peserta (opsional)</label>
+                                <div class="schedule-participant-picker">
+                                    <input
+                                        class="field-control"
+                                        id="schedule-participant-search"
+                                        type="search"
+                                        maxlength="100"
+                                        autocomplete="off"
+                                        placeholder="Cari nama, nama pengguna, atau cabang"
+                                        aria-controls="schedule-participant-results"
+                                    >
+                                    <div class="schedule-participant-results" id="schedule-participant-results">
+                                        <div class="schedule-participant-results__header">
+                                            <label class="schedule-participant-select-all" for="schedule-participant-select-all" title="Pilih semua peserta yang cocok, termasuk halaman berikutnya">
+                                                <input id="schedule-participant-select-all" type="checkbox" aria-controls="schedule-participant-options" disabled>
+                                                <span data-select-all-label>Pilih semua</span>
+                                            </label>
+                                        </div>
+                                        <div class="schedule-participant-results__options" id="schedule-participant-options"></div>
+                                    </div>
+                                    <div class="schedule-participant-selected" id="schedule-participant-selected" aria-live="polite">
+                                        <p class="schedule-participant-empty">Belum ada peserta lain dipilih.</p>
+                                    </div>
+                                </div>
+                                <small>
+                                    @if ($isSuperAdmin)
+                                        Tanpa peserta lain, jadwal menjadi pribadi. Peserta dapat berasal dari cabang mana pun.
+                                    @elseif (auth()->user()->isBranchAdmin())
+                                        Tanpa peserta lain, jadwal menjadi pribadi. Admin cabang dapat mengundang peserta dari cabang lain.
+                                    @else
+                                        Tanpa peserta lain, jadwal menjadi pribadi. Peserta dibatasi sesuai akses cabang Anda; Super Admin dapat diundang.
+                                    @endif
+                                </small>
                             </div>
-                            <small>Pilih satu atau beberapa cabang, atau gunakan Pilih semua untuk memilih maupun membatalkan pilihan seluruh cabang.</small>
-                        </fieldset>
-                    @endif
-                </div>
-                <div class="schedule-form-field schedule-participant-field">
-                    <label for="schedule-participant-search">Peserta (opsional)</label>
-                    <div class="schedule-participant-picker">
-                        <input
-                            class="field-control"
-                            id="schedule-participant-search"
-                            type="search"
-                            maxlength="100"
-                            autocomplete="off"
-                            placeholder="Cari nama, nama pengguna, atau cabang"
-                            aria-controls="schedule-participant-results"
-                        >
-                        <div class="schedule-participant-results" id="schedule-participant-results">
-                            <div class="schedule-participant-results__header">
-                                <label class="schedule-participant-select-all" for="schedule-participant-select-all" title="Pilih semua peserta yang cocok, termasuk halaman berikutnya">
-                                    <input id="schedule-participant-select-all" type="checkbox" aria-controls="schedule-participant-options" disabled>
-                                    <span data-select-all-label>Pilih semua</span>
-                                </label>
+                        </div>
+                    </section>
+                    <section class="schedule-form-section" aria-labelledby="schedule-form-reminder-title">
+                        <h3 id="schedule-form-reminder-title">Pengaturan pengingat</h3>
+                        <div class="schedule-form-field">
+                            <label for="schedule-reminder-minutes">Pengingat (menit sebelum acara)</label>
+                            <input class="field-control" id="schedule-reminder-minutes" name="reminder_minutes" type="number" min="0" max="40320" placeholder="Contoh: 15">
+                            <div class="schedule-reminder-presets" role="group" aria-label="Preset pengingat">
+                                <button type="button" data-reminder-value="">Tanpa pengingat</button>
+                                <button type="button" data-reminder-value="15">15 menit</button>
+                                <button type="button" data-reminder-value="30">30 menit</button>
+                                <button type="button" data-reminder-value="60">1 jam</button>
                             </div>
-                            <div class="schedule-participant-results__options" id="schedule-participant-options"></div>
                         </div>
-                        <div class="schedule-participant-selected" id="schedule-participant-selected" aria-live="polite">
-                            <p class="schedule-participant-empty">Belum ada peserta lain dipilih.</p>
-                        </div>
-                    </div>
-                    <small>
-                        @if ($isSuperAdmin)
-                            Tanpa peserta lain, jadwal menjadi pribadi. Peserta dapat berasal dari cabang mana pun.
-                        @elseif (auth()->user()->isBranchAdmin())
-                            Tanpa peserta lain, jadwal menjadi pribadi. Admin cabang dapat mengundang peserta dari cabang lain.
-                        @else
-                            Tanpa peserta lain, jadwal menjadi pribadi. Peserta dibatasi sesuai akses cabang Anda.
-                        @endif
-                    </small>
+                    </section>
                 </div>
                 <p class="schedule-form-error" id="schedule-form-error" role="alert" hidden></p>
                 <div class="schedule-dialog__actions">
@@ -552,6 +614,9 @@
             const saveButton = form.querySelector('[type="submit"]');
             const reminderPresets = Array.from(form.querySelectorAll('[data-reminder-value]'));
             const eventTypeFilter = document.getElementById('schedule-event-type-filter');
+            const searchFilter = document.getElementById('schedule-search-filter');
+            const scheduleStatusFilter = document.getElementById('schedule-status-filter');
+            const sourceFilter = document.getElementById('schedule-source-filter');
             const syncFilter = document.getElementById('schedule-sync-filter');
             const participantFilterContainer = document.getElementById('schedule-participant-filter');
             const participantFilterSearch = document.getElementById('schedule-participant-filter-search');
@@ -568,6 +633,12 @@
             const creatorFilterSelectedElement = document.getElementById('schedule-creator-filter-selected');
             const moreFilterCount = document.getElementById('schedule-more-filter-count');
             const activeFiltersElement = document.getElementById('schedule-active-filters');
+            const selectedDateHeading = document.getElementById('schedule-selected-date');
+            const selectedDateCount = document.getElementById('schedule-selected-count');
+            const selectedAgendaItems = document.getElementById('schedule-selected-agenda-items');
+            const todayCount = document.getElementById('schedule-today-count');
+            const weekCount = document.getElementById('schedule-week-count');
+            const deadlineCount = document.getElementById('schedule-deadline-count');
 
             const setParticipantFilterPanelOpen = (isOpen) => {
                 participantFilterPanel.hidden = !isOpen;
@@ -577,6 +648,7 @@
             const emptyState = document.getElementById('schedule-empty-state');
             const emptyStateTitle = document.getElementById('schedule-empty-title');
             const emptyStateDescription = document.getElementById('schedule-empty-description');
+            const selectedWeekdayHeading = document.getElementById('schedule-selected-weekday');
             const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
             const locale = 'id-ID';
             const calendarTimezone = root.dataset.timezone;
@@ -592,6 +664,7 @@
             };
             let currentDate;
             let currentView = 'month';
+            let selectedDateKey;
             let events = [];
             let selectedEvent = null;
             let selectedParticipants = new Map();
@@ -622,6 +695,7 @@
             let creatorFilterSearchError = null;
             let creatorFilterResultsLoaded = false;
             let eventsController = null;
+            let searchTimer = null;
 
             const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
                 '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;',
@@ -680,7 +754,11 @@
                 const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
                 return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
             };
-            const sourceLabel = (source) => ({ task: 'Tugas', google: 'Google Calendar', manual: 'Dibuat manual' })[source] || source;
+            const sourceLabel = (source) => ({
+                task: 'Manajemen Tugas',
+                google: 'Google Calendar',
+                manual: 'Sukarobot Task Management',
+            })[source] || source;
             const eventTypeLabel = (eventType) => ({
                 meeting: 'Rapat', briefing: 'Pengarahan', training: 'Pelatihan', agenda: 'Agenda', personal: 'Pribadi',
             })[eventType] || 'Agenda';
@@ -712,6 +790,7 @@
                 return [first, last];
             };
             currentDate = currentCalendarDate();
+            selectedDateKey = dateKey(currentDate);
 
             const eventDateSpan = (event) => {
                 if (event.is_all_day) {
@@ -728,13 +807,72 @@
 
                 return { start, end };
             };
+            const isMultiDayEvent = (event) => {
+                const span = eventDateSpan(event);
+                return span.start < span.end;
+            };
+            const dayOrdinal = (key) => {
+                const [year, month, day] = key.split('-').map(Number);
+                return Date.UTC(year, month - 1, day) / 86400000;
+            };
+            const layoutSpanningEvents = (items, rangeStart, rangeEnd) => {
+                const segments = items
+                    .map((event) => {
+                        const span = eventDateSpan(event);
+                        return {
+                            event,
+                            start: span.start < rangeStart ? rangeStart : span.start,
+                            end: span.end > rangeEnd ? rangeEnd : span.end,
+                            continuesBefore: span.start < rangeStart,
+                            continuesAfter: span.end > rangeEnd,
+                        };
+                    })
+                    .filter((segment) => segment.start <= segment.end)
+                    .sort((first, second) =>
+                        first.start.localeCompare(second.start)
+                        || second.end.localeCompare(first.end)
+                        || String(first.event.id).localeCompare(String(second.event.id)));
+                const laneEnds = [];
+
+                segments.forEach((segment) => {
+                    let lane = laneEnds.findIndex((end) => end < segment.start);
+                    if (lane === -1) {
+                        lane = laneEnds.length;
+                    }
+                    laneEnds[lane] = segment.end;
+                    segment.lane = lane;
+                    segment.startColumn = dayOrdinal(segment.start) - dayOrdinal(rangeStart);
+                    segment.endColumn = dayOrdinal(segment.end) - dayOrdinal(rangeStart) + 1;
+                });
+
+                return { segments, laneCount: laneEnds.length };
+            };
+            const eventAgendaTime = (event) => {
+                const span = eventDateSpan(event);
+                if (event.is_all_day) {
+                    if (span.start === span.end) return 'Sepanjang hari';
+
+                    const startDate = formatDate(dateFromKey(span.start), { day: 'numeric', month: 'short', year: 'numeric' });
+                    const endDate = formatDate(dateFromKey(span.end), { day: 'numeric', month: 'short', year: 'numeric' });
+                    return `Sepanjang hari · ${startDate} – ${endDate}`;
+                }
+
+                const startKey = zonedDateKey(event.starts_at);
+                const endKey = zonedDateKey(event.ends_at);
+                const startTime = formatTime(event.starts_at);
+                const endTime = formatTime(event.ends_at);
+                if (startKey === endKey) return `${startTime} – ${endTime}`;
+
+                const startDate = formatDate(dateFromKey(startKey), { day: 'numeric', month: 'short', year: 'numeric' });
+                const endDate = formatDate(dateFromKey(endKey), { day: 'numeric', month: 'short', year: 'numeric' });
+                return `${startDate} ${startTime} – ${endDate} ${endTime}`;
+            };
             const eventOccursOnDate = (event, key) => {
                 const span = eventDateSpan(event);
                 return span.start <= key && span.end >= key;
             };
             const eventTime = (event) => {
-                if (event.is_all_day) return 'Sepanjang hari';
-                return `${formatTime(event.starts_at)} – ${formatTime(event.ends_at)}`;
+                return eventAgendaTime(event);
             };
             const eventSortValue = (event) => event.is_all_day
                 ? `${event.start_date}T00:00:00`
@@ -743,12 +881,10 @@
                 eventSortValue(first).localeCompare(eventSortValue(second)) || String(first.title).localeCompare(String(second.title)));
             const eventCategoryLabel = (event) => event.source === 'task'
                 ? 'Tenggat Tugas'
-                : event.source === 'manual'
-                    ? eventTypeLabel(event.event_type)
-                    : sourceLabel(event.source);
+                : eventTypeLabel(event.event_type);
             const eventColorClass = (event) => {
-                if (event.source === 'task' || event.source === 'google') {
-                    return `schedule-event--${event.source}`;
+                if (event.source === 'task') {
+                    return 'schedule-event--task';
                 }
 
                 const eventType = ['meeting', 'briefing', 'training', 'agenda', 'personal'].includes(event.event_type)
@@ -763,6 +899,71 @@
                 return names.length > 2
                     ? `${names.slice(0, 2).join(', ')} +${names.length - 2}`
                     : names.join(', ');
+            };
+            const safeWebUrl = (value) => {
+                try {
+                    const url = new URL(value);
+
+                    return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+                } catch {
+                    return null;
+                }
+            };
+            const updateSummary = (weekEvents) => {
+                const activeEvents = weekEvents.filter((event) => event.status !== 'cancelled');
+                const todayKey = dateKey(currentCalendarDate());
+                const todayEvents = activeEvents.filter((event) => eventOccursOnDate(event, todayKey));
+                const todaysDeadlines = todayEvents.filter((event) => event.source === 'task');
+
+                todayCount.textContent = String(todayEvents.length);
+                weekCount.textContent = String(activeEvents.length);
+                deadlineCount.textContent = String(new Set(todaysDeadlines.map((event) => event.task_assignee_id || event.id)).size);
+            };
+
+            const renderSelectedAgenda = () => {
+                const date = dateFromKey(selectedDateKey);
+                const fullDate = formatDate(date, {
+                    weekday: 'long',
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                });
+                const dayEvents = sortEvents(events.filter((event) => eventOccursOnDate(event, selectedDateKey)));
+                selectedWeekdayHeading.textContent = formatDate(date, { weekday: 'long' });
+                selectedDateHeading.textContent = formatDate(date, { day: 'numeric', month: 'long', year: 'numeric' });
+                selectedDateCount.textContent = `${dayEvents.length} kegiatan`;
+
+                if (dayEvents.length === 0) {
+                    selectedAgendaItems.innerHTML = `
+                        <div class="schedule-selected-agenda__empty">
+                            <span class="material-symbols-outlined" aria-hidden="true">event_available</span>
+                            <strong>Belum ada kegiatan</strong>
+                            <p>Belum ada agenda untuk tanggal ini.</p>
+                        </div>`;
+
+                    return;
+                }
+
+                selectedAgendaItems.innerHTML = dayEvents.map((event) => {
+                    const details = [
+                        event.branch,
+                        eventParticipantsLabel(event),
+                    ].filter(Boolean).join(' · ');
+
+                    return `
+                        <article class="schedule-selected-agenda__item ${eventColorClass(event)} ${event.status === 'cancelled' ? 'is-cancelled' : ''} ${event.status === 'completed' ? 'is-completed' : ''}">
+                            <button type="button" class="schedule-selected-agenda__event" data-event-id="${escapeHtml(event.id)}">
+                                <span class="schedule-selected-agenda__time">${escapeHtml(eventTime(event))}</span>
+                                <strong>${escapeHtml(event.title)}</strong>
+                                <span class="schedule-selected-agenda__meta">
+                                    <span>${escapeHtml(eventCategoryLabel(event))}</span>
+                                    <span class="schedule-selected-agenda__status">${escapeHtml(scheduleStatusLabel(event.status))}</span>
+                                </span>
+                                ${details ? `<span class="schedule-selected-agenda__details">${escapeHtml(details)}</span>` : ''}
+                                <span class="schedule-selected-agenda__source">${escapeHtml(sourceLabel(event.source))}</span>
+                            </button>
+                        </article>`;
+                }).join('');
             };
 
             const eventSegmentForDate = (event, key) => {
@@ -821,7 +1022,7 @@
                 return laidOut;
             };
 
-            const expandedEventsMarkup = (dayEvents, key, kind, visibleLimit, renderEvent = (event) => renderEventButton(event, true)) => {
+            const expandedEventsMarkup = (dayEvents, key, kind, visibleLimit, renderEvent = (event) => renderEventButton(event, true, key)) => {
                 const expansionKey = `${kind}:${key}`;
                 const expanded = expandedDayKeys.has(expansionKey);
                 const visibleEvents = expanded ? dayEvents : dayEvents.slice(0, visibleLimit);
@@ -831,8 +1032,13 @@
 
             const renderAgenda = () => {
                 const grouped = new Map();
+                const [periodStart, periodEnd] = periodRange();
+                const periodStartKey = dateKey(periodStart);
+                const periodEndKey = dateKey(periodEnd);
                 sortEvents(events).forEach((event) => {
-                    const key = eventDateKey(event);
+                    const span = eventDateSpan(event);
+                    if (span.end < periodStartKey || span.start > periodEndKey) return;
+                    const key = span.start < periodStartKey ? periodStartKey : span.start;
                     if (!grouped.has(key)) grouped.set(key, []);
                     grouped.get(key).push(event);
                 });
@@ -841,13 +1047,16 @@
                     const date = dateFromKey(key);
                     const fullDateLabel = formatDate(date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
                     const monthLabel = formatDate(date, { month: 'short' }).replace(/\./g, '').toUpperCase();
-                    const weekdayLabel = formatDate(date, { weekday: 'short' }).replace(/\./g, '').toUpperCase();
+                    const weekdayLabel = formatDate(date, { weekday: 'long' });
 
                     return `
                         <section class="schedule-agenda__group" aria-labelledby="schedule-agenda-date-${key}">
                             <h3 id="schedule-agenda-date-${key}" class="schedule-agenda__date ${key === zonedDateKey(new Date()) ? 'is-today' : ''}" aria-label="${escapeHtml(fullDateLabel)}">
-                                <strong>${escapeHtml(String(date.getDate()))}</strong>
-                                <span>${escapeHtml(monthLabel)}, ${escapeHtml(weekdayLabel)}</span>
+                                <button type="button" data-action="select-date" data-date="${key}" aria-pressed="${String(key === selectedDateKey)}">
+                                    <span class="schedule-agenda__month">${escapeHtml(monthLabel)}</span>
+                                    <strong>${escapeHtml(String(date.getDate()))}</strong>
+                                    <span class="schedule-agenda__weekday">${escapeHtml(weekdayLabel)}</span>
+                                </button>
                             </h3>
                             <div class="schedule-agenda__items">
                                 ${dayEvents.map((event) => {
@@ -861,23 +1070,25 @@
                                         completed: 'check_circle',
                                         cancelled: 'event_busy',
                                     })[event.status] || 'event';
+                                    const participantCount = (event.participants || []).length;
+                                    const branch = event.branch || (event.branches || []).join(', ');
 
                                     return `
-                                        <article class="schedule-agenda__item schedule-agenda__item--${escapeHtml(event.source)} ${eventColorClass(event)} ${event.is_all_day ? 'schedule-agenda__item--all-day' : ''}">
-                                            <span class="schedule-agenda__marker" aria-hidden="true"></span>
-                                            ${event.is_all_day ? '' : `<time>${escapeHtml(eventTime(event))}</time>`}
-                                            <div class="schedule-agenda__event">
-                                                <button class="schedule-agenda__event-button ${event.status === 'cancelled' ? 'is-cancelled' : ''}" type="button" data-event-id="${escapeHtml(event.id)}">
-                                                    ${event.is_all_day ? '<span class="schedule-agenda__all-day-label">Sepanjang hari</span>' : ''}
-                                                    <strong>${escapeHtml(event.title)}</strong>
+                                        <article class="schedule-agenda__item schedule-agenda__item--${escapeHtml(event.source)}">
+                                            <button class="schedule-agenda__event-button ${eventColorClass(event)} ${event.status === 'cancelled' ? 'is-cancelled' : ''} ${event.status === 'completed' ? 'is-completed' : ''}" type="button" data-event-id="${escapeHtml(event.id)}" data-event-date="${key}">
+                                                <span class="schedule-agenda__time">${escapeHtml(eventAgendaTime(event))}</span>
+                                                <strong>${escapeHtml(event.title)}</strong>
+                                                <span class="schedule-agenda__meta">
                                                     <span class="schedule-agenda__event-type">${escapeHtml(eventCategoryLabel(event))}</span>
+                                                    ${branch ? `<span>${escapeHtml(branch)}</span>` : ''}
+                                                    ${participantCount ? `<span>${participantCount} peserta</span>` : ''}
                                                     <span class="schedule-agenda__status schedule-agenda__status--${statusVariant}">
                                                         <span class="material-symbols-outlined" aria-hidden="true">${statusIcon}</span>
                                                         ${escapeHtml(scheduleStatusLabel(event.status))}
                                                     </span>
-                                                </button>
-                                                ${eventParticipantsLabel(event) ? `<p class="schedule-agenda__participants"><span class="material-symbols-outlined" aria-hidden="true">group</span>${escapeHtml(eventParticipantsLabel(event))}</p>` : ''}
-                                            </div>
+                                                    <span class="schedule-agenda__source">${escapeHtml(sourceLabel(event.source))}</span>
+                                                </span>
+                                            </button>
                                         </article>`;
                                 }).join('')}
                             </div>
@@ -888,26 +1099,68 @@
             const renderTimeView = (days) => {
                 const isWeek = currentView === 'week';
                 const headerLabel = (day) => `
-                    <span class="schedule-calendar__time-day ${dateKey(day) === zonedDateKey(new Date()) ? 'is-today' : ''}">
+                    <button type="button" class="schedule-calendar__time-day ${dateKey(day) === zonedDateKey(new Date()) ? 'is-today' : ''} ${dateKey(day) === selectedDateKey ? 'is-selected' : ''}"
+                        data-action="select-date" data-date="${dateKey(day)}" aria-pressed="${String(dateKey(day) === selectedDateKey)}">
                         <small>${escapeHtml(formatDate(day, { weekday: 'short' }))}</small>
                         <strong>${day.getDate()}</strong>
-                    </span>`;
+                    </button>`;
                 weekdays.className = `schedule-calendar__weekdays schedule-calendar__weekdays--time ${isWeek ? '' : 'schedule-calendar__weekdays--day'}`;
                 weekdays.innerHTML = `<span class="schedule-calendar__time-zone">${escapeHtml(calendarTimezone)}</span>${days.map(headerLabel).join('')}`;
 
-                const allDayContent = days.map((day) => {
+                const weekStartKey = dateKey(days[0]);
+                const weekEndKey = dateKey(days[days.length - 1]);
+                const multiDayLayout = isWeek
+                    ? layoutSpanningEvents(events.filter(isMultiDayEvent), weekStartKey, weekEndKey)
+                    : { segments: [], laneCount: 0 };
+                const allDayContent = days.map((day, index) => {
                     const key = dateKey(day);
-                    const dayEvents = sortEvents(events.filter((event) => event.is_all_day && eventOccursOnDate(event, key)));
-                    return `<div class="schedule-all-day__cell">${dayEvents.length
+                    const dayEvents = sortEvents(events.filter((event) =>
+                        event.is_all_day && !isMultiDayEvent(event) && eventOccursOnDate(event, key)));
+                    return `<div class="schedule-all-day__cell" style="grid-column:${index + 2};grid-row:1">${dayEvents.length
                         ? expandedEventsMarkup(dayEvents, key, 'all-day', 2)
                         : '<span class="schedule-all-day__empty">—</span>'}</div>`;
+                }).join('');
+                const multiDayBars = multiDayLayout.segments.map((segment) => {
+                    const { event, start, end, continuesBefore, continuesAfter } = segment;
+                    const label = event.is_all_day
+                        ? (continuesBefore ? '' : '<span class="schedule-week-span__all-day">Sepanjang hari</span>')
+                        : (continuesBefore ? '' : `<span class="schedule-week-span__time">${escapeHtml(formatTime(event.starts_at))}</span>`);
+
+                    return `<button
+                        class="schedule-week-span ${eventColorClass(event)} ${event.status === 'cancelled' ? 'is-cancelled' : ''} ${event.status === 'completed' ? 'is-completed' : ''}"
+                        type="button"
+                        data-event-id="${escapeHtml(event.id)}"
+                        data-event-date="${escapeHtml(start)}"
+                        aria-label="${escapeHtml(`${event.title} · ${eventAgendaTime(event)} · ${scheduleStatusLabel(event.status)}`)}"
+                        title="${escapeHtml(`${event.title} · ${eventAgendaTime(event)} · ${scheduleStatusLabel(event.status)}`)}"
+                        style="grid-column:${segment.startColumn + 2}/${segment.endColumn + 2};grid-row:${segment.lane + 2}"
+                    >
+                        ${continuesBefore ? '<span class="schedule-week-span__continuation" aria-hidden="true">←</span>' : ''}
+                        ${label}
+                        <strong>${escapeHtml(event.title)}</strong>
+                        ${continuesAfter ? '<span class="schedule-week-span__continuation" aria-hidden="true">→</span>' : ''}
+                    </button>`;
                 }).join('');
                 const hourLabels = Array.from({ length: 24 }, (_, hour) => `
                     <span class="schedule-time-label">${String(hour).padStart(2, '0')}:00</span>`).join('');
                 const timeColumns = days.map((day) => {
                     const key = dateKey(day);
-                    const timedEvents = sortEvents(events.filter((event) => !event.is_all_day && eventOccursOnDate(event, key)));
+                    const timedEvents = sortEvents(events.filter((event) =>
+                        !event.is_all_day && !isMultiDayEvent(event) && eventOccursOnDate(event, key)));
                     const positioned = layoutOverlappingEvents(timedEvents, key);
+                    const timeSlots = Array.from({ length: 24 }, (_, hour) => {
+                        const timeLabel = `${String(hour).padStart(2, '0')}:00`;
+
+                        return `<button
+                            class="schedule-time-slot"
+                            type="button"
+                            data-action="create-at-time"
+                            data-date="${key}"
+                            data-minute="${hour * 60}"
+                            style="top:${hour * 56}px"
+                            aria-label="Buat jadwal pada ${escapeHtml(formatDate(day, { weekday: 'long', day: 'numeric', month: 'long' }))} pukul ${timeLabel}"
+                        ></button>`;
+                    }).join('');
                     const eventMarkup = positioned.map(({ event, start, end, lane, lanes }) => {
                         const duration = end - start;
                         const top = start / 60 * 56;
@@ -917,29 +1170,38 @@
                         const startLabel = start === 0 && eventDateSpan(event).start < key ? '00:00' : `${String(Math.floor(start / 60)).padStart(2, '0')}:${String(start % 60).padStart(2, '0')}`;
                         const endLabel = end === 1440 && eventDateSpan(event).end > key ? '24:00' : `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
                         return `<button
-                            class="schedule-time-event schedule-time-event--${escapeHtml(event.source)} ${eventColorClass(event)} ${event.status === 'cancelled' ? 'is-cancelled' : ''}"
+                            class="schedule-time-event schedule-time-event--${escapeHtml(event.source)} ${eventColorClass(event)} ${event.status === 'cancelled' ? 'is-cancelled' : ''} ${event.status === 'completed' ? 'is-completed' : ''}"
                             type="button"
                             data-event-id="${escapeHtml(event.id)}"
-                            title="${escapeHtml(`${event.title} · ${startLabel} – ${endLabel}`)}"
+                            data-event-date="${key}"
+                            title="${escapeHtml(`${event.title} · ${startLabel} – ${endLabel} · ${scheduleStatusLabel(event.status)}`)}"
                             style="top:${top}px;height:${height}px;left:${left};width:${width}"
                         >
                             <strong>${escapeHtml(event.title)}</strong>
                             <span>${startLabel} – ${endLabel}</span>
                         </button>`;
                     }).join('');
-                    return `<div class="schedule-time-column">
-                        <div class="schedule-time-column__events">${eventMarkup}</div>
+                    const now = new Date();
+                    const nowParts = zonedParts(now);
+                    const nowMinutes = nowParts.hour * 60 + nowParts.minute;
+                    const nowMarkup = key === zonedDateKey(now)
+                        ? `<span class="schedule-time-now" style="top:${nowMinutes / 60 * 56}px" aria-hidden="true"></span>`
+                        : '';
+
+                    return `<div class="schedule-time-column" data-date="${key}">
+                        <div class="schedule-time-column__events">${timeSlots}${nowMarkup}${eventMarkup}</div>
                     </div>`;
                 }).join('');
 
-                calendar.classList.remove('schedule-calendar--month', 'schedule-calendar--agenda');
+                calendar.classList.remove('schedule-calendar--month', 'schedule-calendar--agenda', 'schedule-calendar--day-planner');
                 calendar.classList.add('schedule-calendar--time-view');
                 grid.className = `schedule-calendar__grid schedule-calendar__grid--time ${isWeek ? 'schedule-calendar__grid--week' : 'schedule-calendar__grid--day'}`;
                 grid.innerHTML = `
                     <div class="schedule-time-view ${isWeek ? 'schedule-time-view--week' : 'schedule-time-view--day'}">
                         <div class="schedule-all-day">
-                            <strong class="schedule-all-day__label">Sepanjang hari</strong>
+                            <strong class="schedule-all-day__label" style="grid-column:1;grid-row:1">Sepanjang hari</strong>
                             ${allDayContent}
+                            ${multiDayBars}
                         </div>
                         <div class="schedule-time-scroll">
                             <div class="schedule-time-grid">
@@ -948,6 +1210,70 @@
                             </div>
                         </div>
                     </div>`;
+                const timeScroll = grid.querySelector('.schedule-time-scroll');
+                const focusHour = selectedDateKey === dateKey(currentCalendarDate())
+                    ? Math.max(0, zonedParts(new Date()).hour - 2)
+                    : 7;
+                timeScroll.scrollTop = focusHour * 56;
+            };
+
+            const renderDayPlanner = () => {
+                const date = dateFromKey(selectedDateKey);
+                const dayEvents = sortEvents(events.filter((event) => eventOccursOnDate(event, selectedDateKey)));
+                const fullDateLabel = formatDate(date, {
+                    weekday: 'long',
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                });
+                const eventRows = dayEvents.map((event) => {
+                    const participants = eventParticipantsLabel(event);
+                    const metadata = [
+                        `<span class="schedule-day-planner__status">${escapeHtml(scheduleStatusLabel(event.status))}</span>`,
+                        participants ? `<span><span class="material-symbols-outlined" aria-hidden="true">group</span>${escapeHtml(participants)}</span>` : '',
+                        event.branch ? `<span><span class="material-symbols-outlined" aria-hidden="true">location_on</span>${escapeHtml(event.branch)}</span>` : '',
+                        `<span><span class="material-symbols-outlined" aria-hidden="true">sync</span>${escapeHtml(sourceLabel(event.source))}</span>`,
+                    ].filter(Boolean).join('');
+
+                    return `<article class="schedule-day-planner__row ${eventColorClass(event)} ${event.status === 'cancelled' ? 'is-cancelled' : ''} ${event.status === 'completed' ? 'is-completed' : ''}">
+                        <div class="schedule-day-planner__time">
+                            ${event.is_all_day
+                                ? '<span>Sepanjang hari</span>'
+                                : `<time datetime="${escapeHtml(event.starts_at)}">${escapeHtml(formatTime(event.starts_at))}</time><span aria-hidden="true">–</span><time datetime="${escapeHtml(event.ends_at)}">${escapeHtml(formatTime(event.ends_at))}</time>`}
+                        </div>
+                        <button class="schedule-day-planner__event" type="button" data-event-id="${escapeHtml(event.id)}" data-event-date="${selectedDateKey}">
+                            <span class="schedule-day-planner__heading">
+                                <strong>${escapeHtml(event.title)}</strong>
+                                <span>${escapeHtml(eventCategoryLabel(event))}</span>
+                            </span>
+                            <span class="schedule-day-planner__meta">${metadata}</span>
+                        </button>
+                    </article>`;
+                }).join('');
+
+                calendar.classList.remove('schedule-calendar--month', 'schedule-calendar--agenda', 'schedule-calendar--time-view');
+                calendar.classList.add('schedule-calendar--day-planner');
+                grid.className = 'schedule-calendar__grid schedule-calendar__grid--day-planner';
+                grid.innerHTML = `<section class="schedule-day-planner" aria-labelledby="schedule-day-planner-title">
+                    <header class="schedule-day-planner__header">
+                        <div>
+                            <span class="schedule-day-planner__eyebrow">Agenda harian</span>
+                            <h3 id="schedule-day-planner-title">${escapeHtml(fullDateLabel)}</h3>
+                            <p>${dayEvents.length} kegiatan</p>
+                        </div>
+                        <button class="button button--orange" type="button" data-action="add-selected-event">
+                            <span class="material-symbols-outlined" aria-hidden="true">add</span>
+                            Tambah Jadwal
+                        </button>
+                    </header>
+                    ${dayEvents.length
+                        ? `<div class="schedule-day-planner__timeline">${eventRows}</div>`
+                        : `<div class="schedule-day-planner__empty" role="status">
+                            <span class="material-symbols-outlined" aria-hidden="true">event_available</span>
+                            <strong>Belum ada kegiatan</strong>
+                            <p>Jadwal untuk tanggal ini akan muncul di sini.</p>
+                        </div>`}
+                </section>`;
             };
 
             const showError = (message) => {
@@ -979,6 +1305,21 @@
                     activeFilters.push({
                         key: 'event_type',
                         label: `Jenis: ${eventTypeFilter.selectedOptions[0].textContent.trim()}`,
+                    });
+                }
+                if (searchFilter.value.trim()) {
+                    activeFilters.push({ key: 'q', label: `Cari: ${searchFilter.value.trim()}` });
+                }
+                if (scheduleStatusFilter.value !== 'active') {
+                    activeFilters.push({
+                        key: 'schedule_status',
+                        label: `Status: ${scheduleStatusFilter.selectedOptions[0].textContent.trim()}`,
+                    });
+                }
+                if (sourceFilter.value) {
+                    activeFilters.push({
+                        key: 'source',
+                        label: `Sumber: ${sourceFilter.selectedOptions[0].textContent.trim()}`,
                     });
                 }
                 if (selectedFilterParticipants.size > 0) {
@@ -1027,6 +1368,12 @@
                 }
 
                 const moreCount = [
+                    Boolean(searchFilter.value.trim()),
+                    selectedFilterParticipants.size > 0,
+                    scheduleStatusFilter.value !== 'active',
+                    sourceFilter.value !== '',
+                    Boolean(rangeStartFilter.value),
+                    Boolean(rangeEndFilter.value),
                     selectedCreator !== null,
                     syncFilter.value !== '',
                     Boolean(branchFilter?.value),
@@ -1228,6 +1575,26 @@
                 }
             };
 
+            const eventsUrl = (start, end) => {
+                const url = contextualUrl(root.dataset.eventsUrl);
+                url.searchParams.set('start', dateKey(start));
+                url.searchParams.set('end', dateKey(end));
+                if (eventTypeFilter.value) url.searchParams.set('event_type', eventTypeFilter.value);
+                if (scheduleStatusFilter.value) url.searchParams.set('schedule_status', scheduleStatusFilter.value);
+                if (sourceFilter.value) url.searchParams.set('source', sourceFilter.value);
+                if (searchFilter.value.trim()) url.searchParams.set('q', searchFilter.value.trim());
+                if (syncFilter.value) url.searchParams.set('sync_status', syncFilter.value);
+                selectedFilterParticipants.forEach((participant) => {
+                    url.searchParams.append('participant_ids[]', String(participant.id));
+                });
+                if (rangeStartFilter.value) url.searchParams.set('range_start', rangeStartFilter.value);
+                if (rangeEndFilter.value) url.searchParams.set('range_end', rangeEndFilter.value);
+                if (selectedCreator) url.searchParams.set('creator_id', String(selectedCreator.id));
+                if (branchFilter?.value) url.searchParams.set('branch_id', branchFilter.value);
+
+                return url;
+            };
+
             const loadEvents = async () => {
                 updateFilterIndicators();
                 const [start, end] = periodRange();
@@ -1239,28 +1606,32 @@
                 eventsController?.abort();
                 const controller = new AbortController();
                 eventsController = controller;
-                const url = contextualUrl(root.dataset.eventsUrl);
-                url.searchParams.set('start', dateKey(start));
-                url.searchParams.set('end', dateKey(end));
-                if (eventTypeFilter.value) url.searchParams.set('event_type', eventTypeFilter.value);
-                if (syncFilter.value) url.searchParams.set('sync_status', syncFilter.value);
-                selectedFilterParticipants.forEach((participant) => {
-                    url.searchParams.append('participant_ids[]', String(participant.id));
-                });
-                if (rangeStartFilter.value) url.searchParams.set('range_start', rangeStartFilter.value);
-                if (rangeEndFilter.value) url.searchParams.set('range_end', rangeEndFilter.value);
-                if (selectedCreator) url.searchParams.set('creator_id', String(selectedCreator.id));
-                if (branchFilter?.value) url.searchParams.set('branch_id', branchFilter.value);
+                const today = currentCalendarDate();
+                const weekStart = startOfWeek(today);
+                const weekEnd = shiftDate(weekStart, 6);
                 loading.hidden = false;
                 showError('');
 
                 try {
-                    const response = await fetch(url, {
-                        headers: { Accept: 'application/json' },
-                        signal: controller.signal,
-                    });
-                    if (!response.ok) throw new Error('Jadwal tidak dapat dimuat. Silakan coba kembali.');
-                    events = (await response.json()).data || [];
+                    const [response, summaryResponse] = await Promise.all([
+                        fetch(eventsUrl(start, end), {
+                            headers: { Accept: 'application/json' },
+                            signal: controller.signal,
+                        }),
+                        fetch(eventsUrl(weekStart, weekEnd), {
+                            headers: { Accept: 'application/json' },
+                            signal: controller.signal,
+                        }),
+                    ]);
+                    if (!response.ok || !summaryResponse.ok) {
+                        throw new Error('Jadwal tidak dapat dimuat. Silakan coba kembali.');
+                    }
+                    const [calendarResult, summaryResult] = await Promise.all([
+                        response.json(),
+                        summaryResponse.json(),
+                    ]);
+                    events = calendarResult.data || [];
+                    updateSummary(summaryResult.data || []);
                     render();
                 } catch (error) {
                     if (error.name !== 'AbortError') showError(error.message);
@@ -1283,51 +1654,94 @@
                 return Array.from({ length: count }, (_, index) => shiftDate(start, index));
             };
 
-            const renderEventButton = (event, compact = false) => `
-                <button class="schedule-event-chip schedule-event-chip--${escapeHtml(event.source)} ${eventColorClass(event)} ${event.status === 'cancelled' ? 'is-cancelled' : ''} ${compact ? 'schedule-event-chip--compact' : ''}"
-                    type="button" data-event-id="${escapeHtml(event.id)}" title="${escapeHtml(event.title)}${event.status === 'cancelled' ? ' · Dibatalkan' : ''}">
+            const renderEventButton = (event, compact = false, key = eventDateKey(event)) => `
+                <button class="schedule-event-chip schedule-event-chip--${escapeHtml(event.source)} ${eventColorClass(event)} ${event.status === 'cancelled' ? 'is-cancelled' : ''} ${event.status === 'completed' ? 'is-completed' : ''} ${compact ? 'schedule-event-chip--compact' : ''}"
+                    type="button" data-event-id="${escapeHtml(event.id)}" data-event-date="${key}" aria-label="${escapeHtml(`${event.title} · ${scheduleStatusLabel(event.status)}`)}" title="${escapeHtml(event.title)} · ${escapeHtml(scheduleStatusLabel(event.status))}">
                     <span>${escapeHtml(eventTime(event))}</span>
                     <strong>${escapeHtml(event.title)}</strong>
                 </button>`;
 
             const renderMonthEventButton = (event, key) => {
-                const segment = eventSegmentForDate(event, key);
-                const time = event.is_all_day
-                    ? ''
-                    : segment?.start === 0 && eventDateSpan(event).start < key
-                        ? '00:00'
-                        : formatTime(event.starts_at);
-                const title = `${time ? `${time} · ` : ''}${event.title}${event.status === 'cancelled' ? ' · Dibatalkan' : ''}`;
+                const time = event.is_all_day ? '' : formatTime(event.starts_at);
+                const title = `${time ? `${time} · ` : ''}${event.title} · ${scheduleStatusLabel(event.status)}`;
 
-                return `<button class="schedule-event-chip schedule-event-chip--${escapeHtml(event.source)} ${eventColorClass(event)} schedule-event-chip--compact ${event.status === 'cancelled' ? 'is-cancelled' : ''}"
-                    type="button" data-event-id="${escapeHtml(event.id)}" title="${escapeHtml(title)}">
-                    <span class="schedule-event-chip__marker" aria-hidden="true"></span>
+                return `<button class="schedule-event-chip schedule-event-chip--${escapeHtml(event.source)} ${eventColorClass(event)} schedule-event-chip--compact ${event.status === 'cancelled' ? 'is-cancelled' : ''} ${event.status === 'completed' ? 'is-completed' : ''}"
+                    type="button" data-event-id="${escapeHtml(event.id)}" data-event-date="${key}" title="${escapeHtml(title)}">
                     ${time ? `<span class="schedule-event-chip__time">${escapeHtml(time)}</span>` : ''}
                     <strong>${escapeHtml(event.title)}</strong>
                 </button>`;
             };
 
             const renderMonth = (days) => {
-                calendar.classList.remove('schedule-calendar--time-view', 'schedule-calendar--agenda');
+                calendar.classList.remove('schedule-calendar--time-view', 'schedule-calendar--agenda', 'schedule-calendar--day-planner');
                 calendar.classList.add('schedule-calendar--month');
                 weekdays.className = 'schedule-calendar__weekdays';
                 weekdays.innerHTML = weekdayNames.map((day) => `<span>${day}</span>`).join('');
                 grid.className = 'schedule-calendar__grid schedule-calendar__grid--month';
-                grid.innerHTML = days.map((day) => {
-                    const key = dateKey(day);
-                    const dayEvents = sortEvents(events.filter((event) => eventOccursOnDate(event, key)));
-                    const outsideMonth = day.getMonth() !== currentDate.getMonth();
-                    const today = key === zonedDateKey(new Date());
-                    return `<div class="schedule-calendar__day ${outsideMonth ? 'is-outside-month' : ''} ${today ? 'is-today' : ''}">
-                        <button class="schedule-calendar__date" type="button" data-action="create-on-date" data-date="${key}" aria-label="Buat jadwal ${key}">${day.getDate()}</button>
-                        <div class="schedule-calendar__events">${expandedEventsMarkup(dayEvents, key, 'month', 3, (event) => renderMonthEventButton(event, key))}</div>
-                    </div>`;
-                }).join('');
+                const monthStartKey = dateKey(new Date(currentDate.getFullYear(), currentDate.getMonth(), 1));
+                const monthEndKey = dateKey(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0));
+                const weeks = [];
+
+                for (let offset = 0; offset < days.length; offset += 7) {
+                    const weekDays = days.slice(offset, offset + 7);
+                    const weekStartKey = dateKey(weekDays[0]);
+                    const weekEndKey = dateKey(weekDays[weekDays.length - 1]);
+                    const visibleStart = weekStartKey < monthStartKey ? monthStartKey : weekStartKey;
+                    const visibleEnd = weekEndKey > monthEndKey ? monthEndKey : weekEndKey;
+                    const spanLayout = layoutSpanningEvents(
+                        events.filter(isMultiDayEvent),
+                        visibleStart,
+                        visibleEnd,
+                    );
+                    const eventBars = spanLayout.segments.map((segment) => {
+                        const { event, start, end, continuesBefore, continuesAfter } = segment;
+                        const startTime = event.is_all_day || continuesBefore
+                            ? ''
+                            : `<span class="schedule-month-span__time">${escapeHtml(formatTime(event.starts_at))}</span>`;
+                        const allDay = event.is_all_day && !continuesBefore
+                            ? '<span class="schedule-month-span__all-day">Sepanjang hari</span>'
+                            : '';
+
+                        return `<button
+                            class="schedule-month-span ${eventColorClass(event)} ${event.status === 'cancelled' ? 'is-cancelled' : ''} ${event.status === 'completed' ? 'is-completed' : ''}"
+                            type="button"
+                            data-event-id="${escapeHtml(event.id)}"
+                            data-event-date="${escapeHtml(start)}"
+                            aria-label="${escapeHtml(`${event.title} · ${eventAgendaTime(event)} · ${scheduleStatusLabel(event.status)}`)}"
+                            title="${escapeHtml(`${event.title} · ${eventAgendaTime(event)} · ${scheduleStatusLabel(event.status)}`)}"
+                            style="left:calc((100% / 7) * ${segment.startColumn} + 6px);width:calc((100% / 7) * ${segment.endColumn - segment.startColumn} - 12px);top:calc(38px + ${segment.lane} * 24px)"
+                        >
+                            ${continuesBefore ? '<span class="schedule-month-span__continuation" aria-hidden="true">←</span>' : ''}
+                            ${startTime}
+                            ${allDay}
+                            <strong>${escapeHtml(event.title)}</strong>
+                            ${continuesAfter ? '<span class="schedule-month-span__continuation" aria-hidden="true">→</span>' : ''}
+                        </button>`;
+                    }).join('');
+                    const daysMarkup = weekDays.map((day) => {
+                        const key = dateKey(day);
+                        const dayEvents = sortEvents(events.filter((event) =>
+                            !isMultiDayEvent(event) && eventOccursOnDate(event, key)));
+                        const outsideMonth = day.getMonth() !== currentDate.getMonth();
+                        const today = key === zonedDateKey(new Date());
+                        return `<div class="schedule-calendar__day ${outsideMonth ? 'is-outside-month' : ''} ${today ? 'is-today' : ''} ${key === selectedDateKey ? 'is-selected' : ''}">
+                            <button class="schedule-calendar__date" type="button" data-action="select-date" data-date="${key}" aria-label="Pilih ${key}" aria-pressed="${String(key === selectedDateKey)}">${day.getDate()}</button>
+                            <div class="schedule-calendar__events">${expandedEventsMarkup(dayEvents, key, 'month', 3, (event) => renderMonthEventButton(event, key))}</div>
+                        </div>`;
+                    }).join('');
+
+                    weeks.push(`<div class="schedule-calendar__week" style="--schedule-month-span-lanes:${spanLayout.laneCount}">
+                        ${daysMarkup}
+                        ${eventBars}
+                    </div>`);
+                }
+
+                grid.innerHTML = weeks.join('');
             };
 
             const render = () => {
                 const hasActiveFilters = updateFilterIndicators();
-                emptyState.hidden = events.length > 0;
+                emptyState.hidden = currentView === 'day' || events.length > 0;
                 if (events.length === 0) {
                     emptyStateTitle.textContent = hasActiveFilters
                         ? 'Tidak ada jadwal yang cocok dengan filter.'
@@ -1351,23 +1765,35 @@
                 }
 
                 const isAgenda = currentView === 'agenda';
+                const isDay = currentView === 'day';
+                const fullWidth = currentView !== 'month';
+                root.querySelector('.schedule-workspace').classList.toggle('schedule-workspace--full-width', fullWidth);
                 grid.hidden = isAgenda;
-                weekdays.hidden = isAgenda;
+                weekdays.hidden = isAgenda || isDay;
                 agenda.hidden = !isAgenda;
                 if (isAgenda) {
-                    calendar.classList.remove('schedule-calendar--month', 'schedule-calendar--time-view');
+                    calendar.classList.remove('schedule-calendar--month', 'schedule-calendar--time-view', 'schedule-calendar--day-planner');
                     calendar.classList.add('schedule-calendar--agenda');
                     renderAgenda();
+                    renderSelectedAgenda();
                     return;
                 }
 
                 const days = dateRangeForGrid();
                 if (currentView === 'month') {
                     renderMonth(days);
+                    renderSelectedAgenda();
+                    return;
+                }
+
+                if (isDay) {
+                    renderDayPlanner();
+                    renderSelectedAgenda();
                     return;
                 }
 
                 renderTimeView(days);
+                renderSelectedAgenda();
             };
 
             const participantDetails = (participant) => [
@@ -1611,6 +2037,7 @@
                     not_connected: 'link_off',
                 })[event.sync_status] || 'sync';
                 const eventParticipants = event.participants || [];
+                const meetingUrl = safeWebUrl(event.meeting_url);
                 const participants = eventParticipants.map((person) => {
                     const initials = String(person.name || '')
                         .trim()
@@ -1626,6 +2053,7 @@
                 const description = typeof event.description === 'string' ? event.description.trim() : '';
                 const hasDescription = description !== '' && description !== '-';
                 document.getElementById('schedule-event-detail-heading').innerHTML = `
+                    <span class="schedule-event-detail__badge ${eventColorClass(event)}">${escapeHtml(eventCategoryLabel(event))}</span>
                     <h2 id="schedule-event-title">${escapeHtml(event.title)}</h2>
                     <div class="schedule-event-detail__heading-meta">
                         <span class="schedule-event-detail__badge schedule-event-detail__badge--${statusVariant}"><span class="material-symbols-outlined" aria-hidden="true">${statusIcon}</span>${escapeHtml(scheduleStatusLabel(event.status))}</span>
@@ -1633,18 +2061,34 @@
                     </div>`;
                 document.getElementById('schedule-event-detail-content').innerHTML = `
                     <dl class="schedule-event-detail__info">
-                        ${event.source === 'manual' ? `<div class="schedule-event-detail__info-item"><dt>Jenis Jadwal</dt><dd>${escapeHtml(eventTypeLabel(event.event_type))}</dd></div>` : ''}
-                        <div class="schedule-event-detail__info-item schedule-event-detail__info-item--wide"><dt>Tanggal dan Waktu</dt><dd class="schedule-event-detail__date-time"><span class="schedule-event-detail__date">${escapeHtml(dateLabel)}</span><span class="schedule-event-detail__time">${escapeHtml(timeLabel)}</span></dd></div>
-                        <div class="schedule-event-detail__info-item"><dt>Dibuat oleh</dt><dd>${escapeHtml(event.created_by || 'Sistem')}</dd></div>
-                        ${event.branch ? `<div class="schedule-event-detail__info-item"><dt>Cabang penyelenggara</dt><dd>${escapeHtml(event.branch)}</dd></div>` : ''}
-                        <div class="schedule-event-detail__info-item"><dt>Pengingat</dt><dd>${event.reminder_minutes === null ? 'Default kalender' : `${escapeHtml(event.reminder_minutes)} menit sebelumnya`}</dd></div>
                         <div class="schedule-event-detail__info-item schedule-event-detail__info-item--wide">
-                            <dt>Peserta (${eventParticipants.length})</dt>
+                            <dt><span class="material-symbols-outlined" aria-hidden="true">event</span>Tanggal dan waktu</dt>
+                            <dd class="schedule-event-detail__date-time"><span class="schedule-event-detail__date">${escapeHtml(dateLabel)}</span><span class="schedule-event-detail__time">${escapeHtml(timeLabel)}</span></dd>
+                        </div>
+                        <div class="schedule-event-detail__info-item">
+                            <dt><span class="material-symbols-outlined" aria-hidden="true">location_on</span>Lokasi atau metode</dt>
+                            <dd>${meetingUrl ? `<a href="${escapeHtml(meetingUrl)}" target="_blank" rel="noopener noreferrer">Tautan rapat</a>` : 'Tidak ditentukan'}</dd>
+                        </div>
+                        ${event.branch ? `<div class="schedule-event-detail__info-item"><dt><span class="material-symbols-outlined" aria-hidden="true">apartment</span>Cabang</dt><dd>${escapeHtml(event.branch)}</dd></div>` : ''}
+                        <div class="schedule-event-detail__info-item schedule-event-detail__info-item--wide">
+                            <dt><span class="material-symbols-outlined" aria-hidden="true">group</span>Peserta (${eventParticipants.length})</dt>
                             <dd><ul class="schedule-event-detail__participants">${participants || '<li class="schedule-event-detail__participants-empty">Belum ada peserta lain</li>'}</ul></dd>
+                        </div>
+                        <div class="schedule-event-detail__info-item">
+                            <dt><span class="material-symbols-outlined" aria-hidden="true">person</span>Pembuat jadwal</dt>
+                            <dd>${escapeHtml(event.created_by || 'Sistem')}</dd>
+                        </div>
+                        <div class="schedule-event-detail__info-item">
+                            <dt><span class="material-symbols-outlined" aria-hidden="true">notifications</span>Pengingat</dt>
+                            <dd>${event.reminder_minutes === null ? 'Default kalender' : `${escapeHtml(event.reminder_minutes)} menit sebelum kegiatan`}</dd>
+                        </div>
+                        <div class="schedule-event-detail__info-item">
+                            <dt><span class="material-symbols-outlined" aria-hidden="true">cloud</span>Sumber</dt>
+                            <dd>${escapeHtml(sourceLabel(event.source))}</dd>
                         </div>
                     </dl>
                     ${hasDescription ? `<section class="schedule-event-detail__supplement"><h3>Deskripsi</h3><p>${escapeHtml(description)}</p></section>` : ''}
-                    ${event.meeting_url ? `
+                    ${meetingUrl ? `
                         <section class="schedule-event-detail__meeting">
                             <span class="schedule-event-detail__meeting-label">Tautan Rapat</span>
                             <div class="schedule-event-detail__meeting-actions">
@@ -1652,20 +2096,22 @@
                                     class="schedule-event-detail__meeting-copy"
                                     type="button"
                                     data-action="copy-meeting-link"
-                                    data-meeting-url="${escapeHtml(event.meeting_url)}"
+                                    data-meeting-url="${escapeHtml(meetingUrl)}"
                                     aria-label="Salin tautan rapat"
                                     title="Salin Link"
                                 >
                                     <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
                                 </button>
-                                <a class="button button--orange schedule-event-detail__meeting-join" href="${escapeHtml(event.meeting_url)}" target="_blank" rel="noopener noreferrer">
-                                    <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
-                                    Gabung / Buka Link
-                                </a>
                             </div>
-                        </section>` : ''}`;
-                eventDialog.querySelector('[data-action="edit-event"]').hidden = !event.can_update;
-                eventDialog.querySelector('[data-action="delete-event"]').hidden = !event.can_delete;
+                        </section>` : ''}
+                    ${event.source === 'task' && event.task_id
+                        ? `<a class="button button--outline-neutral schedule-event-detail__task-link" href="${escapeHtml(`${root.dataset.tasksUrl}?task=${encodeURIComponent(event.task_id)}`)}"><span class="material-symbols-outlined" aria-hidden="true">assignment</span>Lihat Detail Tugas</a>`
+                        : ''}
+                    <footer class="schedule-event-detail__actions">
+                        ${meetingUrl ? `<a class="button button--orange schedule-event-detail__meeting-join" href="${escapeHtml(meetingUrl)}" target="_blank" rel="noopener noreferrer"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>Gabung Rapat</a>` : ''}
+                        ${event.can_update ? '<button class="button button--outline-neutral" type="button" data-action="edit-event"><span class="material-symbols-outlined" aria-hidden="true">edit</span>Edit Jadwal</button>' : ''}
+                        ${event.can_delete ? '<button class="button button--danger" type="button" data-action="delete-event"><span class="material-symbols-outlined" aria-hidden="true">event_busy</span>Batalkan</button>' : ''}
+                    </footer>`;
                 eventDialog.showModal();
                 deleteConfirmError.hidden = true;
                 deleteConfirmError.textContent = '';
@@ -1711,6 +2157,10 @@
                 form.elements.ends_at.value = dateTimeLocalValue(event?.ends_at, event?.timezone);
                 form.elements.start_date.value = event?.start_date || date || '';
                 form.elements.end_date.value = event?.end_date || date || '';
+                if (!event && date) {
+                    form.elements.starts_at.value = `${date}T09:00`;
+                    form.elements.ends_at.value = `${date}T10:00`;
+                }
                 form.elements.timezone.value = event?.timezone || root.dataset.timezone;
                 formTimezone.textContent = `Zona waktu ${form.elements.timezone.value}`;
                 form.elements.reminder_minutes.value = event?.reminder_minutes ?? '';
@@ -1767,7 +2217,11 @@
                 window.clearTimeout(creatorFilterSearchTimer);
                 filterParticipantSearchController?.abort();
                 creatorFilterSearchController?.abort();
+                window.clearTimeout(searchTimer);
+                searchFilter.value = '';
                 eventTypeFilter.value = '';
+                scheduleStatusFilter.value = 'active';
+                sourceFilter.value = '';
                 syncFilter.value = '';
                 rangeStartFilter.value = '';
                 rangeEndFilter.value = '';
@@ -1796,6 +2250,9 @@
 
             const clearScheduleFilter = async (filter) => {
                 if (filter === 'event_type') eventTypeFilter.value = '';
+                if (filter === 'q') searchFilter.value = '';
+                if (filter === 'schedule_status') scheduleStatusFilter.value = 'active';
+                if (filter === 'source') sourceFilter.value = '';
                 if (filter === 'participants') {
                     selectedFilterParticipants.clear();
                     renderFilterParticipantResults();
@@ -2034,13 +2491,64 @@
                 const eventButton = click.target.closest('[data-event-id]');
                 if (eventButton && !click.target.closest('[data-action="edit-event"]')) {
                     const event = events.find((item) => String(item.id) === eventButton.dataset.eventId);
-                    if (event) showEvent(event);
+                    if (event) {
+                        const selectedDate = eventButton.dataset.eventDate
+                            || (eventOccursOnDate(event, selectedDateKey) ? selectedDateKey : eventDateKey(event));
+                        const date = dateFromKey(selectedDate);
+                        const periodChanged = (currentView === 'month' || currentView === 'agenda')
+                            && (date.getMonth() !== currentDate.getMonth() || date.getFullYear() !== currentDate.getFullYear());
+                        selectedDateKey = selectedDate;
+                        currentDate = date;
+                        expandedDayKeys.clear();
+                        if (periodChanged) {
+                            await loadEvents();
+                        } else {
+                            render();
+                        }
+                        showEvent(event);
+                    }
                     return;
                 }
 
                 const action = click.target.closest('[data-action]')?.dataset.action;
                 if (action === 'create-event') openForm();
-                if (action === 'create-on-date') openForm(null, click.target.closest('[data-date]').dataset.date);
+                if (action === 'add-selected-event') openForm(null, selectedDateKey);
+                if (action === 'create-at-time') {
+                    const timeSlot = click.target.closest('[data-action="create-at-time"]');
+                    const date = timeSlot.dataset.date;
+                    const startMinute = Number(timeSlot.dataset.minute);
+                    const dateTimeForMinute = (minute) => {
+                        const dateTime = new Date(`${date}T00:00:00Z`);
+                        dateTime.setUTCMinutes(minute);
+                        const isoValue = dateTime.toISOString();
+
+                        return `${isoValue.slice(0, 10)}T${isoValue.slice(11, 16)}`;
+                    };
+
+                    selectedDateKey = date;
+                    currentDate = dateFromKey(date);
+                    render();
+                    openForm(null, date);
+                    form.elements.starts_at.value = dateTimeForMinute(startMinute);
+                    form.elements.ends_at.value = dateTimeForMinute(startMinute + 60);
+                    setAllDayFields();
+                    return;
+                }
+                if (action === 'select-date') {
+                    const selectedDate = click.target.closest('[data-date]').dataset.date;
+                    const date = dateFromKey(selectedDate);
+                    const periodChanged = (currentView === 'month' || currentView === 'agenda')
+                        && (date.getMonth() !== currentDate.getMonth() || date.getFullYear() !== currentDate.getFullYear());
+                    selectedDateKey = selectedDate;
+                    currentDate = date;
+                    if (periodChanged) {
+                        expandedDayKeys.clear();
+                        await loadEvents();
+                    } else {
+                        render();
+                    }
+                    return;
+                }
                 if (action === 'toggle-day-overflow') {
                     const overflowButton = click.target.closest('[data-action="toggle-day-overflow"]');
                     const expansionKey = `${overflowButton.dataset.overflowKind}:${overflowButton.dataset.dayKey}`;
@@ -2061,6 +2569,7 @@
                         currentDate.setDate(currentDate.getDate() - (currentView === 'week' ? 7 : 1));
                     }
                     expandedDayKeys.clear();
+                    selectedDateKey = dateKey(currentDate);
                     await loadEvents();
                 }
                 if (action === 'next-period') {
@@ -2071,10 +2580,12 @@
                         currentDate.setDate(currentDate.getDate() + (currentView === 'week' ? 7 : 1));
                     }
                     expandedDayKeys.clear();
+                    selectedDateKey = dateKey(currentDate);
                     await loadEvents();
                 }
                 if (action === 'today') {
                     currentDate = currentCalendarDate();
+                    selectedDateKey = dateKey(currentDate);
                     expandedDayKeys.clear();
                     await loadEvents();
                 }
@@ -2113,15 +2624,20 @@
 
             document.querySelectorAll('[data-view]').forEach((button) => {
                 button.addEventListener('click', async () => {
+                    currentDate = dateFromKey(selectedDateKey);
                     currentView = button.dataset.view;
                     expandedDayKeys.clear();
                     document.querySelectorAll('[data-view]').forEach((item) => item.setAttribute('aria-pressed', String(item === button)));
                     await loadEvents();
                 });
             });
-            [eventTypeFilter, syncFilter, rangeStartFilter, rangeEndFilter]
+            [eventTypeFilter, scheduleStatusFilter, sourceFilter, syncFilter, rangeStartFilter, rangeEndFilter]
                 .filter(Boolean)
                 .forEach((filter) => filter.addEventListener('change', loadEvents));
+            searchFilter.addEventListener('input', () => {
+                window.clearTimeout(searchTimer);
+                searchTimer = window.setTimeout(loadEvents, 250);
+            });
             branchFilter?.addEventListener('change', () => {
                 updateBranchQuery();
                 loadEvents();
