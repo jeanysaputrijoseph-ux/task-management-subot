@@ -675,9 +675,67 @@ if (root) {
         `;
     }
 
+    function assignmentCompletionStatus(assignment) {
+        if ((assignment.progress !== 'completed' && assignment.status !== 'completed')
+            || !assignment.completedAt
+            || !assignment.completionDeadlineAt) {
+            return null;
+        }
+
+        const completedAt = new Date(assignment.completedAt).getTime();
+        const deadlineAt = new Date(assignment.completionDeadlineAt).getTime();
+        if (!Number.isFinite(completedAt) || !Number.isFinite(deadlineAt)) {
+            return null;
+        }
+
+        return completedAt <= deadlineAt ? 'on-time' : 'late';
+    }
+
+    function taskDeadlineStatus(task, activeAssignments, completedCount) {
+        const dueDate = task.dueAt ? new Date(task.dueAt) : null;
+        if (!dueDate || !Number.isFinite(dueDate.getTime())) {
+            return { state: 'none', label: 'Tanpa tenggat' };
+        }
+
+        const isCompleted = task.status === 'completed'
+            || (activeAssignments.length > 0 && completedCount === activeAssignments.length);
+        if (isCompleted) {
+            const completionStatuses = activeAssignments
+                .map(assignmentCompletionStatus)
+                .filter(Boolean);
+
+            if (completionStatuses.includes('late')) {
+                return { state: 'completed-late', label: 'Selesai terlambat' };
+            }
+            if (activeAssignments.length > 0 && completionStatuses.length === activeAssignments.length) {
+                return { state: 'completed-on-time', label: 'Selesai tepat waktu' };
+            }
+
+            return { state: 'completed', label: 'Selesai' };
+        }
+
+        const today = new Date();
+        const dueDay = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate()).getTime();
+        const todayDay = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+        if (dueDay < todayDay) {
+            return { state: 'overdue', label: 'Terlambat' };
+        }
+        if (dueDay === todayDay) {
+            return { state: 'today', label: 'Tenggat hari ini' };
+        }
+
+        return { state: 'upcoming', label: 'Dalam tenggat' };
+    }
+
     function renderTaskDetails(task) {
+        const expandedAssignmentIds = new Set([...document.querySelectorAll('#task-detail-content .task-assignment[open]')]
+            .map((assignment) => assignment.dataset.assignmentId));
         document.querySelector('#task-detail-code').textContent = task.code;
         document.querySelector('#task-detail-title').textContent = task.title;
+        document.querySelector('#task-detail-badges').innerHTML = `
+            ${renderStatusBadge(task)}
+            <span class="task-priority task-priority--${escapeHtml(task.priority)}">${escapeHtml(priorityLabel(task.priority))}</span>
+        `;
         document.querySelector('#task-detail-actions').innerHTML = canManageTask(task) ? `
             <button class="button button--primary-blue task-detail-header-action" type="button" data-task-action="edit" data-task-id="${escapeHtml(task.id)}" aria-label="Ubah tugas" title="Ubah tugas">
                 <span class="material-symbols-outlined" aria-hidden="true">edit</span>
@@ -686,6 +744,13 @@ if (root) {
                 <span class="material-symbols-outlined" aria-hidden="true">delete</span>
             </button>
         ` : '';
+        const activeAssignments = task.assignees.filter((assignment) => assignment.lifecycleStatus === 'active');
+        const completedAssignments = activeAssignments.filter((assignment) => assignment.progress === 'completed' || assignment.status === 'completed');
+        const completedCount = completedAssignments.length;
+        const progressPercentage = activeAssignments.length > 0
+            ? Math.round((completedCount / activeAssignments.length) * 100)
+            : 0;
+        const deadlineStatus = taskDeadlineStatus(task, activeAssignments, completedCount);
         const assignments = task.assignees.map((assignment) => {
             const comments = assignment.comments.map(renderComment).join('');
             const editingComment = assignment.comments.find((comment) => String(comment.id) === String(state.editingCommentId));
@@ -693,61 +758,132 @@ if (root) {
             const statusControlStyle = statusControlColor ? ` style="--status-color: ${statusControlColor}"` : '';
             const statusControlClass = statusControlColor ? ' task-detail-status__select--colored' : '';
             const isAssignmentActive = assignment.lifecycleStatus === 'active';
-            const statusControl = `<label class="task-detail-status">Progres<select class="${statusControlClass.trim()}"${statusControlStyle} data-task-status="${escapeHtml(task.id)}" data-assignment-id="${escapeHtml(assignment.id)}"${isAssignmentActive ? '' : ' disabled'}>${statusOptions(assignment.status)}</select></label>`;
+            const statusControl = `<div class="task-detail-status task-detail-status--inline"><select aria-label="Progres ${escapeHtml(assignment.name)}" class="${statusControlClass.trim()}"${statusControlStyle} data-task-status="${escapeHtml(task.id)}" data-assignment-id="${escapeHtml(assignment.id)}"${isAssignmentActive ? '' : ' disabled'}>${statusOptions(assignment.status)}</select></div>`;
+            const completionStatus = assignmentCompletionStatus(assignment);
+            const completionInfo = completionStatus
+                ? `<p class="task-assignment__completion task-assignment__completion--${completionStatus}"><span class="material-symbols-outlined" aria-hidden="true">${completionStatus === 'on-time' ? 'check_circle' : 'warning'}</span>${completionStatus === 'on-time' ? 'Selesai tepat waktu' : 'Selesai terlambat'}</p>`
+                : '';
+            const lifecycleInfo = isAssignmentActive
+                ? ''
+                : `<p class="task-assignment__lifecycle">${assignment.lifecycleStatus === 'reassigned' ? 'Penugasan dialihkan.' : 'Penugasan dibatalkan.'}</p>`;
             const commentForm = isAssignmentActive ? `
                 <form class="task-comment-form" data-comment-form data-assignment-id="${escapeHtml(assignment.id)}">
                     <label for="task-comment-input-${escapeHtml(assignment.id)}">${editingComment ? 'Ubah komentar' : 'Tulis komentar'}</label>
-                    <textarea id="task-comment-input-${escapeHtml(assignment.id)}" name="comment" rows="3" maxlength="1000" required placeholder="Bagikan pembaruan atau catatan…">${escapeHtml(editingComment?.text ?? '')}</textarea>
-                    <p class="task-comment-error" data-comment-error role="alert" hidden></p>
-                    <div><button class="button button--orange" type="submit">${editingComment ? 'Simpan Komentar' : 'Kirim Komentar'}</button>${editingComment ? '<button class="button button--subtle" type="button" data-comment-action="cancel-edit">Batal</button>' : ''}</div>
+                    <div class="task-comment-form__composer">
+                        <textarea id="task-comment-input-${escapeHtml(assignment.id)}" name="comment" rows="3" maxlength="1000" required placeholder="Bagikan pembaruan atau catatan…">${escapeHtml(editingComment?.text ?? '')}</textarea>
+                        <p class="task-comment-error" data-comment-error role="alert" hidden></p>
+                        <div class="task-comment-form__actions">
+                            ${editingComment ? '<button class="button button--subtle" type="button" data-comment-action="cancel-edit">Batal</button>' : ''}
+                            <button class="button button--orange" type="submit" aria-label="${editingComment ? 'Simpan komentar' : 'Kirim komentar'}">
+                                <span class="material-symbols-outlined" aria-hidden="true">${editingComment ? 'save' : 'send'}</span>
+                                <span>${editingComment ? 'Simpan' : 'Kirim'}</span>
+                            </button>
+                        </div>
+                    </div>
                 </form>
             ` : '<p class="task-comments__empty">Penugasan ini sudah dihentikan. Riwayat komentar tetap dapat dilihat.</p>';
+            const emptyComments = '<p class="task-comments__empty task-comments__empty--discussion"><span class="material-symbols-outlined" aria-hidden="true">chat_bubble_outline</span><span>Belum ada komentar. Mulai diskusi di sini.</span></p>';
+            const isExpanded = task.assignees.length === 1 || expandedAssignmentIds.has(String(assignment.id));
 
             return `
-                <section class="task-assignment" aria-label="Progres ${escapeHtml(assignment.name)}">
-                    <div class="task-assignment__header">
-                        <div><strong>${escapeHtml(assignment.name)}</strong><small>${escapeHtml(assignment.branch)} · ${escapeHtml(assignment.division)}</small></div>
+                <details class="task-assignment"${isExpanded ? ' open' : ''} data-assignment-id="${escapeHtml(assignment.id)}">
+                    <summary class="task-assignment__summary" aria-label="Penanggung jawab ${escapeHtml(assignment.name)}">
+                        <span class="task-assignment__avatar">${escapeHtml(initials(assignment.name))}</span>
+                        <span class="task-assignment__identity">
+                            <strong>${escapeHtml(assignment.name)}</strong>
+                            <small>${escapeHtml(assignment.branch)} · ${escapeHtml(assignment.division)}</small>
+                        </span>
                         ${statusControl}
+                        <span class="material-symbols-outlined task-assignment__chevron" aria-hidden="true">expand_more</span>
+                    </summary>
+                    <div class="task-assignment__content">
+                        ${completionInfo || lifecycleInfo ? `<div class="task-assignment__controls">${completionInfo}${lifecycleInfo}</div>` : ''}
+                        <section class="task-assignment__comments" aria-labelledby="task-comments-title-${escapeHtml(assignment.id)}">
+                            <div class="task-comments__heading">
+                                <h4 id="task-comments-title-${escapeHtml(assignment.id)}">Diskusi Penugasan</h4>
+                                <span>${assignment.comments.length}</span>
+                            </div>
+                            <div class="task-comments__list">${comments || emptyComments}</div>
+                            ${commentForm}
+                        </section>
                     </div>
-                    ${isAssignmentActive ? '' : `<p class="task-assignment__lifecycle">${assignment.lifecycleStatus === 'reassigned' ? 'Penugasan dialihkan.' : 'Penugasan dibatalkan.'}</p>`}
-                    <div class="task-comments__list">${comments || '<p class="task-comments__empty">Belum ada komentar pada penugasan ini.</p>'}</div>
-                    ${commentForm}
-                </section>
+                </details>
             `;
         }).join('');
 
         document.querySelector('#task-detail-content').innerHTML = `
-            <dl class="task-detail-overview" aria-label="Ringkasan tugas">
-                <div><dt>Status</dt><dd>${renderStatusBadge(task)}</dd></div>
-                <div><dt>Prioritas</dt><dd><span class="task-priority task-priority--${escapeHtml(task.priority)}">${escapeHtml(priorityLabel(task.priority))}</span></dd></div>
-            </dl>
             <div class="task-detail-layout">
                 <div class="task-detail-main">
-                    <section class="task-detail-summary" aria-label="Konten tugas">
-                        <div class="task-detail-description${task.description?.trim() ? '' : ' is-empty'}">${task.description?.trim() ? task.description : 'Belum ada deskripsi.'}</div>
-                        ${task.attachmentUrl ? `<a class="button button--primary-blue task-attachment-link" href="${escapeHtml(task.attachmentUrl)}" target="_blank" rel="noopener noreferrer"><span class="material-symbols-outlined" aria-hidden="true">link</span>Buka Link Lampiran</a>` : ''}
-                        ${task.attachments.length ? `<div class="task-attachment-list" aria-label="Lampiran">${task.attachments.map((attachment) => `
-                            <a href="${escapeHtml(attachment.url)}" class="task-attachment">
-                                <span class="material-symbols-outlined task-attachment__icon" aria-hidden="true">description</span>
-                                <span class="task-attachment__name">${escapeHtml(attachment.name)}</span>
-                                <span class="material-symbols-outlined task-attachment__download" aria-hidden="true">download</span>
-                            </a>
-                        `).join('')}</div>` : ''}
+                    <section class="task-detail-progress" aria-label="Ringkasan progres">
+                        <div class="task-detail-section__heading">
+                            <span class="material-symbols-outlined" aria-hidden="true">task_alt</span>
+                            <h3>Ringkasan progres</h3>
+                        </div>
+                        <div class="task-detail-progress__summary">
+                            <strong>${activeAssignments.length > 0 ? `${completedCount} dari ${activeAssignments.length} selesai` : 'Tidak ada penugasan aktif'}</strong>
+                            <span>${progressPercentage}%</span>
+                        </div>
+                        <div class="task-detail-progress__track" role="progressbar" aria-label="Progres penugasan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progressPercentage}">
+                            <span style="width: ${progressPercentage}%"></span>
+                        </div>
                     </section>
-                    <section class="task-comments" aria-labelledby="task-comments-title">
-                        <div class="task-comments__heading"><h3 id="task-comments-title">Progres &amp; komentar per penerima</h3><span>${task.comments.length}</span></div>
+                    <section class="task-detail-section" aria-labelledby="task-detail-description-title">
+                        <div class="task-detail-section__heading">
+                            <span class="material-symbols-outlined" aria-hidden="true">description</span>
+                            <h3 id="task-detail-description-title">Deskripsi tugas</h3>
+                        </div>
+                        <div class="task-detail-description${task.description?.trim() ? '' : ' is-empty'}">${task.description?.trim() ? task.description : 'Belum ada deskripsi.'}</div>
+                    </section>
+                    ${task.attachments.length || task.attachmentUrl ? `
+                        <section class="task-detail-section" aria-labelledby="task-detail-attachments-title">
+                            <div class="task-detail-section__heading">
+                                <span class="material-symbols-outlined" aria-hidden="true">attach_file</span>
+                                <h3 id="task-detail-attachments-title">Lampiran</h3>
+                            </div>
+                            <div class="task-attachment-list" aria-label="Lampiran">
+                                ${task.attachments.map((attachment) => `
+                                    <a href="${escapeHtml(attachment.url)}" class="task-attachment">
+                                        <span class="material-symbols-outlined task-attachment__icon" aria-hidden="true">description</span>
+                                        <span class="task-attachment__name">${escapeHtml(attachment.name)}</span>
+                                        <span class="material-symbols-outlined task-attachment__download" aria-hidden="true">download</span>
+                                    </a>
+                                `).join('')}
+                                ${task.attachmentUrl ? `
+                                    <a class="task-attachment task-attachment--external" href="${escapeHtml(task.attachmentUrl)}" target="_blank" rel="noopener noreferrer">
+                                        <span class="material-symbols-outlined task-attachment__icon" aria-hidden="true">link</span>
+                                        <span class="task-attachment__name">Buka tautan lampiran</span>
+                                        <span class="material-symbols-outlined task-attachment__external" aria-hidden="true">open_in_new</span>
+                                    </a>
+                                ` : ''}
+                            </div>
+                        </section>
+                    ` : ''}
+                    <section class="task-detail-section" aria-labelledby="task-detail-assignees-title">
+                        <div class="task-detail-section__heading">
+                            <span class="material-symbols-outlined" aria-hidden="true">groups</span>
+                            <h3 id="task-detail-assignees-title">Penanggung jawab</h3>
+                            <span class="task-detail-section__count">${activeAssignments.length}</span>
+                        </div>
                         <div class="task-assignment-list">${assignments || '<p class="task-comments__empty">Belum ada penerima.</p>'}</div>
                     </section>
                 </div>
                 <aside class="task-detail-metadata" aria-label="Informasi administratif">
-                    <h3>Informasi tugas</h3>
+                    <div class="task-detail-metadata__heading">
+                        <span class="material-symbols-outlined" aria-hidden="true">info</span>
+                        <h3>Informasi tugas</h3>
+                    </div>
                     <dl class="task-detail-grid">
-                        <div><dt>Ditugaskan ke</dt><dd>${escapeHtml(task.assigneeName)}</dd></div>
-                        <div><dt>Tenggat</dt><dd>${escapeHtml(formatDate(task.dueAt, true))}</dd></div>
-                        <div><dt>Cabang</dt><dd>${escapeHtml(task.branchName)}</dd></div>
-                        <div><dt>Divisi</dt><dd>${escapeHtml(task.division)}</dd></div>
-                        <div><dt>Pembuat</dt><dd>${escapeHtml(task.creator)}</dd></div>
-                        <div><dt>Dibuat</dt><dd>${escapeHtml(formatDate(task.createdAt, true))}</dd></div>
+                        <div class="task-detail-grid__deadline task-detail-grid__deadline--${deadlineStatus.state}">
+                            <dt><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Tenggat</dt>
+                            <dd>
+                                <time datetime="${escapeHtml(task.dueAt ?? '')}">${escapeHtml(formatDate(task.dueAt, true))}</time>
+                                <span class="task-deadline-indicator task-deadline-indicator--${deadlineStatus.state}">${deadlineStatus.label}</span>
+                            </dd>
+                        </div>
+                        <div><dt><span class="material-symbols-outlined" aria-hidden="true">storefront</span>Cabang</dt><dd>${escapeHtml(task.branchName)}</dd></div>
+                        <div><dt><span class="material-symbols-outlined" aria-hidden="true">groups</span>Divisi</dt><dd>${escapeHtml(task.division)}</dd></div>
+                        <div><dt><span class="material-symbols-outlined" aria-hidden="true">person</span>Pembuat tugas</dt><dd>${escapeHtml(task.creator)}</dd></div>
+                        <div><dt><span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>Tanggal dibuat</dt><dd>${escapeHtml(formatDate(task.createdAt, true))}</dd></div>
                     </dl>
                 </aside>
             </div>

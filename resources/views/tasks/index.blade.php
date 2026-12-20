@@ -286,7 +286,13 @@
 
         <dialog class="dialog task-dialog task-detail-dialog" id="task-detail-dialog" aria-labelledby="task-detail-title">
             <div class="dialog__header">
-                <div><span class="dialog__eyebrow" id="task-detail-code"></span><h2 id="task-detail-title">Detail Tugas</h2></div>
+                <div class="task-detail-heading">
+                    <span class="dialog__eyebrow" id="task-detail-code"></span>
+                    <div class="task-detail-heading__main">
+                        <h2 id="task-detail-title">Detail Tugas</h2>
+                        <div class="task-detail-header-badges" id="task-detail-badges"></div>
+                    </div>
+                </div>
                 <div class="task-detail-header-actions">
                     <div class="task-detail-actions" id="task-detail-actions"></div>
                     <button class="icon-button task-detail-close-button" type="button" data-close-dialog aria-label="Tutup">

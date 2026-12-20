@@ -11,6 +11,7 @@ use App\Models\TaskStatus;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -1010,6 +1011,40 @@ class TaskManagementPageTest extends TestCase
             ->assertJsonPath('task.assignees.0.userId', $staff->id);
 
         $this->assertDatabaseHas('task_assignees', ['user_id' => $staff->id]);
+    }
+
+    public function test_task_data_includes_assignment_completion_dates_for_the_detail_modal(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $task = $this->createTask($admin, 'Task selesai');
+        $assignee = User::factory()->create([
+            'branch_id' => $task->branch_id,
+            'division_id' => $task->division_id,
+        ]);
+        $deadline = Carbon::parse('2026-12-20 17:00:00');
+        $completedAt = Carbon::parse('2026-12-20 18:00:00');
+
+        $task->update([
+            'assignee_id' => $assignee->id,
+            'due_at' => $deadline,
+            'status' => 'completed',
+        ]);
+        TaskAssignee::query()->create([
+            'task_id' => $task->id,
+            'user_id' => $assignee->id,
+            'task_status_id' => TaskStatus::query()->where('slug', 'completed')->firstOrFail()->id,
+            'branch_id' => $task->branch_id,
+            'division_id' => $task->division_id,
+            'deadline_at' => $deadline,
+            'completion_deadline_at' => $deadline,
+            'completed_at' => $completedAt,
+        ]);
+
+        $this->actingAs($admin)
+            ->getJson(route('tasks.data'))
+            ->assertOk()
+            ->assertJsonPath('tasks.0.assignees.0.completedAt', $completedAt->toIso8601String())
+            ->assertJsonPath('tasks.0.assignees.0.completionDeadlineAt', $deadline->toIso8601String());
     }
 
     public function test_cross_branch_task_has_individual_progress_and_comment_permissions(): void

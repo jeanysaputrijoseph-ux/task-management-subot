@@ -917,6 +917,8 @@ class TaskController extends Controller
                 'statusColor' => $assignment->status?->color ?? '#64748b',
                 'progress' => $assignment->status?->progress ?? 'todo',
                 'lifecycleStatus' => $assignment->lifecycle_status,
+                'completedAt' => $assignment->completed_at?->toIso8601String(),
+                'completionDeadlineAt' => $assignment->completion_deadline_at?->toIso8601String(),
                 'comments' => $assignment->comments->map(fn (TaskComment $comment): array => $this->commentData($comment))->values(),
             ])->values(),
             'attachments' => $task->relationLoaded('attachments')
