@@ -213,6 +213,7 @@ class CalendarEventController extends Controller
             $attributes,
             $participantIds,
         );
+        $hasConflict = $events->hasTimeConflict($request->user(), $event);
 
         return response()->json([
             'event' => $this->resource(
@@ -220,6 +221,9 @@ class CalendarEventController extends Controller
                 $request->user(),
                 CalendarConnection::query()->where('user_id', $request->user()->id)->exists(),
             ),
+            'warning' => $hasConflict
+                ? 'Jadwal tersimpan, tetapi waktunya bertabrakan dengan kegiatan lain yang dapat Anda lihat.'
+                : null,
         ], 201);
     }
 
@@ -248,6 +252,7 @@ class CalendarEventController extends Controller
             $attributes,
             $participantIds,
         );
+        $hasConflict = $events->hasTimeConflict($request->user(), $event);
 
         return response()->json([
             'event' => $this->resource(
@@ -255,6 +260,9 @@ class CalendarEventController extends Controller
                 $request->user(),
                 CalendarConnection::query()->where('user_id', $request->user()->id)->exists(),
             ),
+            'warning' => $hasConflict
+                ? 'Jadwal tersimpan, tetapi waktunya bertabrakan dengan kegiatan lain yang dapat Anda lihat.'
+                : null,
         ]);
     }
 
@@ -294,6 +302,7 @@ class CalendarEventController extends Controller
             'end_date' => ['nullable', Rule::requiredIf($allDay), 'date', 'after_or_equal:start_date'],
             'timezone' => ['required', 'timezone'],
             'reminder_minutes' => ['nullable', 'integer', 'min:0', 'max:40320'],
+            'reminder_at' => ['nullable', 'date_format:H:i'],
             'participant_ids' => ['nullable', 'array'],
             'participant_ids.*' => [
                 'integer',
@@ -378,6 +387,7 @@ class CalendarEventController extends Controller
             'description' => $data['description'] ?? null,
             'meeting_url' => $data['meeting_url'] ?? null,
             'reminder_minutes' => isset($data['reminder_minutes']) ? (int) $data['reminder_minutes'] : null,
+            'reminder_at' => $isAllDay ? ($data['reminder_at'] ?? '09:00') : null,
             'is_all_day' => $isAllDay,
             'starts_at' => $isAllDay
                 ? null
@@ -455,6 +465,9 @@ class CalendarEventController extends Controller
             'end_date' => $event->end_date?->toDateString(),
             'timezone' => $event->timezone,
             'reminder_minutes' => $event->reminder_minutes,
+            'reminder_at' => $event->is_all_day
+                ? substr((string) ($event->reminder_at ?? '09:00'), 0, 5)
+                : null,
             'created_by' => $event->creator?->name,
             'owner' => $event->owner?->name,
             'participants' => $participants,

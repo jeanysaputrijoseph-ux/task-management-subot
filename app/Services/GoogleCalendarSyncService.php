@@ -8,11 +8,15 @@ use App\Models\CalendarConnection;
 use App\Models\CalendarEvent;
 use App\Models\CalendarEventSync;
 use App\Models\User;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 class GoogleCalendarSyncService
 {
@@ -67,7 +71,7 @@ class GoogleCalendarSyncService
                 $accessToken,
                 $this->toGoogleEvent($event, $sync->google_event_id),
             );
-            $this->markSynced($connection, $sync, $remote);
+            $this->markSynced($connection, $sync, $remote, $event);
 
             return;
         }
@@ -78,40 +82,60 @@ class GoogleCalendarSyncService
             return;
         }
 
-        $remoteChanged = $sync->etag !== null
-            && isset($remote['etag'])
-            && $sync->etag !== $remote['etag'];
-        $localChanged = $sync->last_synced_at === null
-            || $event->updated_at?->greaterThan($sync->last_synced_at)
-            || ! $remoteChanged;
+        $remoteChanged = $this->remoteChangeState($sync, $remote);
+        $localChanged = $this->localChangeState($event, $sync);
 
         if ($this->eventMatchesGoogle($event, $sync->google_event_id, $remote)) {
-            $this->markSynced($connection, $sync, $remote);
+            $this->markSynced($connection, $sync, $remote, $event);
 
             return;
         }
 
-        if ($remoteChanged && ! $localChanged) {
-            if ($this->applyAndMarkRemoteChange($connection, $event, $sync, $remote)) {
+        if ($remoteChanged === true) {
+            if ($localChanged === false) {
+                if ($this->applyAndMarkRemoteChange($connection, $event, $sync, $remote)) {
+                    return;
+                }
+
+                $this->recordRejectedChange($connection->user, $event, 'calendar_event.google_change_rejected');
+                $this->pushLocalEvent($connection, $event, $sync, $remote);
+
+                return;
+            } elseif ($localChanged === true) {
+                $winner = $this->latestChange($event, $remote);
+                if ($winner === 'google') {
+                    if ($this->applyAndMarkRemoteChange($connection, $event, $sync, $remote)) {
+                        return;
+                    }
+
+                    $this->recordRejectedChange($connection->user, $event, 'calendar_event.google_change_rejected');
+                    $this->pushLocalEvent($connection, $event, $sync, $remote);
+
+                    return;
+                }
+
+                if ($winner === 'local') {
+                    $this->pushLocalEvent($connection, $event, $sync, $remote);
+
+                    return;
+                }
+
+                $this->recordSyncConflict($connection, $event, $sync, $remote);
+
                 return;
             }
-
-            $this->recordRejectedChange($connection->user, $event, 'calendar_event.google_change_rejected');
-        } elseif ($remoteChanged && $localChanged) {
-            $this->recordRejectedChange($connection->user, $event, 'calendar_event.sync_conflict_local_wins');
-        } elseif (! $localChanged) {
-            $this->markSynced($connection, $sync, $remote);
+            $this->recordSyncConflict($connection, $event, $sync, $remote);
 
             return;
         }
 
-        $updated = $this->client->patchEvent(
-            $accessToken,
-            $sync->google_event_id,
-            $this->toGoogleEvent($event->fresh(), $sync->google_event_id, false),
-            $remote['etag'] ?? null,
-        );
-        $this->markSynced($connection, $sync, $updated);
+        if ($remoteChanged === null) {
+            $this->recordSyncConflict($connection, $event, $sync, $remote);
+
+            return;
+        }
+
+        $this->pushLocalEvent($connection, $event, $sync, $remote);
     }
 
     public function syncAccount(CalendarConnection $connection): void
@@ -170,6 +194,95 @@ class GoogleCalendarSyncService
         $this->dispatchLocalChangesToGoogle((int) $connection->user_id);
     }
 
+    public function ensureWatchChannel(CalendarConnection $connection, bool $forceRenew = false): void
+    {
+        $connection = $connection->fresh() ?? CalendarConnection::query()
+            ->where('user_id', $connection->user_id)
+            ->firstOrFail();
+        $address = config('services.google_calendar.webhook_uri') ?: route('schedule.google.webhook');
+
+        if (parse_url($address, PHP_URL_SCHEME) !== 'https') {
+            Log::notice('Google Calendar push notifications require a public HTTPS webhook URL.', [
+                'user_id' => $connection->user_id,
+            ]);
+
+            return;
+        }
+
+        if (! $forceRenew && $connection->watchChannels()
+            ->where('status', 'active')
+            ->where('expires_at', '>', now()->addDay())
+            ->exists()) {
+            return;
+        }
+
+        $connection->watchChannels()
+            ->where('status', 'pending')
+            ->where('created_at', '<', now()->subMinutes(15))
+            ->delete();
+
+        $oldChannels = $connection->watchChannels()
+            ->where('status', 'active')
+            ->get();
+        $channelId = (string) Str::uuid();
+        $channelToken = bin2hex(random_bytes(32));
+        $channel = $connection->watchChannels()->create([
+            'channel_id' => $channelId,
+            'channel_token_hash' => hash('sha256', $channelToken),
+            'status' => 'pending',
+        ]);
+
+        try {
+            $accessToken = $this->accessToken($connection);
+            $expiration = now()->addDays(6);
+            $response = $this->client->watchEvents(
+                $accessToken,
+                $channelId,
+                $address,
+                $channelToken,
+                $expiration->getTimestamp() * 1000,
+            );
+            $responseExpiration = filter_var($response['expiration'] ?? null, FILTER_VALIDATE_INT);
+
+            if (($response['id'] ?? null) !== $channelId
+                || ! is_string($response['resourceId'] ?? null)
+                || $response['resourceId'] === ''
+                || $responseExpiration === false) {
+                throw new RuntimeException('Respons channel webhook Google Calendar tidak valid.');
+            }
+
+            $channel->update([
+                'resource_id' => $response['resourceId'],
+                'status' => 'active',
+                'expires_at' => Carbon::createFromTimestamp(
+                    intdiv($responseExpiration, 1000),
+                    config('app.timezone'),
+                ),
+            ]);
+        } catch (Throwable $exception) {
+            $channel->delete();
+
+            throw $exception;
+        }
+
+        foreach ($oldChannels as $oldChannel) {
+            if (! is_string($oldChannel->resource_id) || $oldChannel->resource_id === '') {
+                continue;
+            }
+
+            try {
+                $this->client->stopChannel($accessToken, $oldChannel->channel_id, $oldChannel->resource_id);
+                $oldChannel->delete();
+            } catch (ConnectionException|RequestException $exception) {
+                Log::warning('Previous Google Calendar webhook channel could not be stopped.', [
+                    'user_id' => $connection->user_id,
+                    'channel_id' => $oldChannel->channel_id,
+                    'exception' => $exception::class,
+                ]);
+            }
+        }
+    }
+
     private function dispatchLocalChangesToGoogle(int $userId): void
     {
         CalendarEvent::query()
@@ -199,6 +312,10 @@ class GoogleCalendarSyncService
                             SyncCalendarEvent::dispatch((int) $event->id, $userId)->afterCommit();
                         }
 
+                        continue;
+                    }
+
+                    if ($sync !== null && $sync->sync_status === 'conflict') {
                         continue;
                     }
 
@@ -245,6 +362,7 @@ class GoogleCalendarSyncService
                 'sync_status' => 'synced',
                 'google_updated_at' => $this->googleUpdatedAt($remote),
                 'last_synced_at' => now(),
+                'local_hash' => $this->localEventHash($event),
             ]);
 
             return;
@@ -255,35 +373,50 @@ class GoogleCalendarSyncService
             return;
         }
 
-        $remoteChanged = $sync->etag !== null
-            && isset($remote['etag'])
-            && $sync->etag !== $remote['etag'];
-        $localChanged = $sync->last_synced_at === null
-            || $event->updated_at?->greaterThan($sync->last_synced_at);
+        $remoteChangeState = $this->remoteChangeState($sync, $remote);
+        $localChangeState = $this->localChangeState($event, $sync);
 
         if ($this->eventMatchesGoogle($event, $sync->google_event_id, $remote)) {
-            $this->markSynced($connection, $sync, $remote);
+            $this->markSynced($connection, $sync, $remote, $event);
 
             return;
         }
 
-        if (! $remoteChanged) {
-            if (! $localChanged) {
-                $this->markSynced($connection, $sync, $remote);
+        if ($remoteChangeState === false) {
+            $this->queueEventSync($event, $user->id);
+
+            return;
+        }
+
+        if ($remoteChangeState === true && $localChangeState === false) {
+            if (! $this->applyAndMarkRemoteChange($connection, $event, $sync, $remote)) {
+                $this->recordRejectedChange($user, $event, 'calendar_event.google_change_rejected');
+                $this->queueEventSync($event, $user->id);
             }
 
             return;
         }
 
-        if ($localChanged) {
-            $this->queueEventSync($event, $user->id);
+        if ($remoteChangeState === true && $localChangeState === true) {
+            $winner = $this->latestChange($event, $remote);
 
-            return;
+            if ($winner === 'google') {
+                if (! $this->applyAndMarkRemoteChange($connection, $event, $sync, $remote)) {
+                    $this->recordRejectedChange($user, $event, 'calendar_event.google_change_rejected');
+                    $this->queueEventSync($event, $user->id);
+                }
+
+                return;
+            }
+
+            if ($winner === 'local') {
+                $this->queueEventSync($event, $user->id);
+
+                return;
+            }
         }
 
-        if (! $this->applyAndMarkRemoteChange($connection, $event, $sync, $remote)) {
-            $this->queueEventSync($event, $user->id);
-        }
+        $this->recordSyncConflict($connection, $event, $sync, $remote);
     }
 
     private function handleRemoteCancellation(
@@ -298,12 +431,14 @@ class GoogleCalendarSyncService
 
         if (Gate::forUser($user)->allows('delete', $event)) {
             $this->events->cancelFromGoogle($user, $event, (int) $user->id);
+            $event->refresh();
             $sync->update([
                 'sync_status' => 'synced',
                 'etag' => $remote['etag'] ?? $sync->etag,
                 'google_updated_at' => $this->googleUpdatedAt($remote),
                 'last_synced_at' => now(),
                 'last_sync_error' => null,
+                'local_hash' => $this->localEventHash($event),
             ]);
 
             return;
@@ -380,7 +515,8 @@ class GoogleCalendarSyncService
                 return false;
             }
 
-            $this->markSynced($connection, $sync, $remote);
+            $event->refresh();
+            $this->markSynced($connection, $sync, $remote, $event);
 
             return true;
         }, attempts: 3);
@@ -435,6 +571,7 @@ class GoogleCalendarSyncService
                 'description' => $remote['description'] ?? null,
                 'meeting_url' => $this->meetingUrl($remote),
                 'reminder_minutes' => $reminder === null ? null : (int) $reminder,
+                'reminder_at' => $this->allDayReminderTime($remote),
                 'is_all_day' => true,
                 'starts_at' => null,
                 'ends_at' => null,
@@ -452,6 +589,7 @@ class GoogleCalendarSyncService
             'description' => $remote['description'] ?? null,
             'meeting_url' => $this->meetingUrl($remote),
             'reminder_minutes' => $reminder === null ? null : (int) $reminder,
+            'reminder_at' => null,
             'is_all_day' => false,
             'starts_at' => Carbon::parse($start['dateTime'])->setTimezone(config('app.timezone')),
             'ends_at' => Carbon::parse($end['dateTime'])->setTimezone(config('app.timezone')),
@@ -489,13 +627,13 @@ class GoogleCalendarSyncService
             'start' => $start,
             'end' => $end,
         ];
-        if ($event->source !== 'google') {
-            $googleEvent['extendedProperties'] = [
-                'private' => [
-                    'sukarobot_event_type' => $event->event_type,
-                ],
-            ];
+        $privateProperties = [
+            'sukarobot_event_type' => $event->event_type,
+        ];
+        if ($event->is_all_day) {
+            $privateProperties['sukarobot_reminder_at'] = substr((string) ($event->reminder_at ?? '09:00'), 0, 5);
         }
+        $googleEvent['extendedProperties'] = ['private' => $privateProperties];
         if ($event->source !== 'google') {
             $googleEvent['visibility'] = $event->visibility === 'private' ? 'private' : 'default';
         }
@@ -549,8 +687,10 @@ class GoogleCalendarSyncService
             || ($remote['description'] ?? null) !== $local['description']
             || $this->meetingUrl($remote) !== $local['location']
             || (isset($local['visibility']) && ($remote['visibility'] ?? 'default') !== $local['visibility'])
-            || ($event->source !== 'google'
-                && ($remote['extendedProperties']['private']['sukarobot_event_type'] ?? null) !== $event->event_type)
+            || ($remote['extendedProperties']['private']['sukarobot_event_type'] ?? null) !== $event->event_type
+            || ($event->is_all_day
+                && ($remote['extendedProperties']['private']['sukarobot_reminder_at'] ?? null)
+                    !== substr((string) ($event->reminder_at ?? '09:00'), 0, 5))
             || ! $this->sameGoogleDate($local['start'], $remoteStart)
             || ! $this->sameGoogleDate($local['end'], $remoteEnd)
             || ! $this->sameGoogleReminders($local['reminders'], $remoteReminders)) {
@@ -673,13 +813,17 @@ class GoogleCalendarSyncService
         ?CalendarConnection $connection,
         CalendarEventSync $sync,
         array $remote,
+        ?CalendarEvent $event = null,
     ): void {
+        $event ??= CalendarEvent::query()->find($sync->calendar_event_id);
+
         $sync->update([
             'etag' => $remote['etag'] ?? $sync->etag,
             'google_updated_at' => $this->googleUpdatedAt($remote),
             'sync_status' => 'synced',
             'last_synced_at' => now(),
             'last_sync_error' => null,
+            'local_hash' => $event === null ? $sync->local_hash : $this->localEventHash($event),
         ]);
         $connection?->update([
             'last_synced_at' => now(),
@@ -699,8 +843,150 @@ class GoogleCalendarSyncService
                 $this->accessToken($connection),
                 $this->toGoogleEvent($event, $googleEventId),
             );
-            $this->markSynced($connection, $sync, $remote);
+            $this->markSynced($connection, $sync, $remote, $event);
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $remote
+     */
+    private function remoteChangeState(CalendarEventSync $sync, array $remote): ?bool
+    {
+        $etagKnown = $sync->etag !== null && is_string($remote['etag'] ?? null);
+        $remoteUpdatedAt = $this->googleUpdatedAt($remote);
+        $timestampKnown = $sync->google_updated_at !== null && $remoteUpdatedAt !== null;
+
+        if (($etagKnown && $sync->etag !== $remote['etag'])
+            || ($timestampKnown && $remoteUpdatedAt->greaterThan($sync->google_updated_at))) {
+            return true;
+        }
+
+        if (($etagKnown && $sync->etag === $remote['etag'])
+            || ($timestampKnown && $remoteUpdatedAt->equalTo($sync->google_updated_at))) {
+            return false;
+        }
+
+        return null;
+    }
+
+    private function localChangeState(CalendarEvent $event, CalendarEventSync $sync): ?bool
+    {
+        if ($sync->local_hash !== null) {
+            return ! hash_equals($sync->local_hash, $this->localEventHash($event));
+        }
+
+        if ($event->updated_at === null || $sync->last_synced_at === null) {
+            return null;
+        }
+
+        if ($event->updated_at->greaterThan($sync->last_synced_at)) {
+            return true;
+        }
+
+        return $event->updated_at->lessThan($sync->last_synced_at) ? false : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $remote
+     */
+    private function latestChange(CalendarEvent $event, array $remote): ?string
+    {
+        $remoteUpdatedAt = $this->googleUpdatedAt($remote);
+        if ($event->updated_at === null || $remoteUpdatedAt === null) {
+            return null;
+        }
+
+        if ($event->updated_at->greaterThan($remoteUpdatedAt)) {
+            return 'local';
+        }
+
+        if ($remoteUpdatedAt->greaterThan($event->updated_at)) {
+            return 'google';
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $remote
+     */
+    private function pushLocalEvent(
+        CalendarConnection $connection,
+        CalendarEvent $event,
+        CalendarEventSync $sync,
+        array $remote,
+    ): void {
+        $updated = $this->client->patchEvent(
+            $this->accessToken($connection),
+            $sync->google_event_id,
+            $this->toGoogleEvent($event->fresh() ?? $event, $sync->google_event_id, false),
+            $remote['etag'] ?? null,
+        );
+        $this->markSynced($connection, $sync, $updated, $event->fresh() ?? $event);
+    }
+
+    /**
+     * @param  array<string, mixed>  $remote
+     */
+    private function recordSyncConflict(
+        CalendarConnection $connection,
+        CalendarEvent $event,
+        CalendarEventSync $sync,
+        array $remote,
+    ): void {
+        $message = 'Perubahan jadwal lokal dan Google bertabrakan; sinkronisasi tidak menimpa data.';
+        $shouldLog = $sync->sync_status !== 'conflict' || $sync->last_sync_error !== $message;
+
+        $sync->update([
+            'sync_status' => 'conflict',
+            'last_sync_error' => $message,
+        ]);
+
+        if (! $shouldLog) {
+            return;
+        }
+
+        ActivityLog::query()->create([
+            'user_id' => $connection->user_id,
+            'branch_id' => $event->branch_id,
+            'object_type' => 'calendar_event',
+            'object_id' => $event->id,
+            'action' => 'calendar_event.sync_conflict',
+            'description' => 'calendar_event.sync_conflict',
+            'result' => 'conflict',
+            'metadata' => [
+                'local_updated_at' => $event->updated_at?->toIso8601String(),
+                'google_updated_at' => $this->googleUpdatedAt($remote)?->toIso8601String(),
+                'local_version_known' => $sync->local_hash !== null,
+            ],
+        ]);
+
+        Log::warning('Google Calendar changes conflict with a local schedule update.', [
+            'event_id' => $event->id,
+            'user_id' => $connection->user_id,
+            'local_updated_at' => $event->updated_at?->toIso8601String(),
+            'google_updated_at' => $this->googleUpdatedAt($remote)?->toIso8601String(),
+        ]);
+    }
+
+    private function localEventHash(CalendarEvent $event): string
+    {
+        $syncData = $this->toGoogleEvent($event, '', false);
+
+        return hash('sha256', json_encode($syncData, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param  array<string, mixed>  $remote
+     */
+    private function allDayReminderTime(array $remote): string
+    {
+        $reminderAt = $remote['extendedProperties']['private']['sukarobot_reminder_at'] ?? null;
+
+        return is_string($reminderAt)
+            && preg_match('/\A(?:[01]\d|2[0-3]):[0-5]\d\z/', $reminderAt) === 1
+            ? $reminderAt
+            : '09:00';
     }
 
     private function advanceSyncGeneration(CalendarEventSync $sync): void

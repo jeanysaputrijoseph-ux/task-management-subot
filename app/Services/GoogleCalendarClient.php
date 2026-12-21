@@ -98,6 +98,43 @@ class GoogleCalendarClient
     }
 
     /**
+     * @return array<string, mixed>
+     */
+    public function watchEvents(
+        string $accessToken,
+        string $channelId,
+        string $address,
+        string $token,
+        int $expirationMilliseconds,
+    ): array {
+        return $this->authorizedRequest($accessToken)
+            ->post(self::API_BASE_URL.'/calendars/primary/events/watch', [
+                'id' => $channelId,
+                'type' => 'web_hook',
+                'address' => $address,
+                'token' => $token,
+                'expiration' => $expirationMilliseconds,
+            ])
+            ->throw()
+            ->json();
+    }
+
+    public function stopChannel(string $accessToken, string $channelId, string $resourceId): void
+    {
+        $response = $this->authorizedRequest($accessToken)
+            ->post(self::API_BASE_URL.'/channels/stop', [
+                'id' => $channelId,
+                'resourceId' => $resourceId,
+            ]);
+
+        if ($response->status() === 404 || $response->status() === 410) {
+            return;
+        }
+
+        $response->throw();
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     public function getEvent(string $accessToken, string $eventId): ?array

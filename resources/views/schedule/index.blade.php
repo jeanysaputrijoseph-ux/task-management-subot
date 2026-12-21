@@ -35,6 +35,7 @@
             </div>
         @endif
         <p class="form-success schedule-page__status" id="schedule-success" role="status" hidden></p>
+        <p class="schedule-page__warning" id="schedule-warning" role="status" hidden></p>
 
         <section class="welcome-card schedule-header" aria-labelledby="schedule-title">
             <div class="welcome-card__copy schedule-header__copy">
@@ -570,8 +571,14 @@
                                 <button type="button" data-reminder-value="15">15 menit</button>
                                 <button type="button" data-reminder-value="30">30 menit</button>
                                 <button type="button" data-reminder-value="60">1 jam</button>
+                                <button type="button" data-reminder-value="120">2 jam</button>
                             </div>
                         </div>
+                        <label class="schedule-form-field" data-all-day-reminder-field hidden>
+                            <span>Pengingat pada hari kegiatan</span>
+                            <input class="field-control" name="reminder_at" type="time" value="09:00">
+                            <small>Jadwal beberapa hari hanya mengirim pengingat pada hari pertama.</small>
+                        </label>
                     </section>
                 </div>
                 <p class="schedule-form-error" id="schedule-form-error" role="alert" hidden></p>
@@ -610,6 +617,7 @@
             const participantOptionsElement = document.getElementById('schedule-participant-options');
             const participantSelectedElement = document.getElementById('schedule-participant-selected');
             const scheduleSuccess = document.getElementById('schedule-success');
+            const scheduleWarning = document.getElementById('schedule-warning');
             const formTimezone = document.getElementById('schedule-form-timezone');
             const saveButton = form.querySelector('[type="submit"]');
             const reminderPresets = Array.from(form.querySelectorAll('[data-reminder-value]'));
@@ -2080,7 +2088,11 @@
                         </div>
                         <div class="schedule-event-detail__info-item">
                             <dt><span class="material-symbols-outlined" aria-hidden="true">notifications</span>Pengingat</dt>
-                            <dd>${event.reminder_minutes === null ? 'Default kalender' : `${escapeHtml(event.reminder_minutes)} menit sebelum kegiatan`}</dd>
+                            <dd>${event.is_all_day
+                                ? `Hari kegiatan pukul ${escapeHtml(event.reminder_at || '09:00')}`
+                                : event.reminder_minutes === null
+                                    ? 'Pengingat aplikasi belum diatur'
+                                    : `${escapeHtml(event.reminder_minutes)} menit sebelum kegiatan`}</dd>
                         </div>
                         <div class="schedule-event-detail__info-item">
                             <dt><span class="material-symbols-outlined" aria-hidden="true">cloud</span>Sumber</dt>
@@ -2129,6 +2141,9 @@
                 form.elements.ends_at.required = !allDay;
                 form.elements.start_date.required = allDay;
                 form.elements.end_date.required = allDay;
+                form.elements.reminder_at.disabled = !allDay;
+                form.elements.reminder_at.required = allDay;
+                form.querySelector('[data-all-day-reminder-field]').hidden = !allDay;
                 form.elements.ends_at.min = allDay ? '' : form.elements.starts_at.value;
                 form.elements.end_date.min = allDay ? form.elements.start_date.value : '';
             };
@@ -2164,6 +2179,7 @@
                 form.elements.timezone.value = event?.timezone || root.dataset.timezone;
                 formTimezone.textContent = `Zona waktu ${form.elements.timezone.value}`;
                 form.elements.reminder_minutes.value = event?.reminder_minutes ?? '';
+                form.elements.reminder_at.value = event?.reminder_at || '09:00';
                 updateReminderPresets();
                 if (eventBranchOptions.length > 0) {
                     const selectedBranchIds = new Set((event?.branch_ids || (event?.branch_id ? [event.branch_id] : [])).map(String));
@@ -2179,6 +2195,7 @@
                 document.getElementById('schedule-form-title').textContent = event ? 'Ubah Jadwal' : 'Buat Jadwal';
                 document.getElementById('schedule-form-error').hidden = true;
                 scheduleSuccess.hidden = true;
+                scheduleWarning.hidden = true;
                 setAllDayFields();
                 eventDialog.close();
                 formDialog.showModal();
@@ -2431,6 +2448,7 @@
                     end_date: isAllDay ? formData.get('end_date') : null,
                     timezone: formData.get('timezone'),
                     reminder_minutes: formData.get('reminder_minutes') === '' ? null : Number(formData.get('reminder_minutes')),
+                    reminder_at: isAllDay ? formData.get('reminder_at') : null,
                     participant_ids: Array.from(selectedParticipants.keys()).map(Number),
                 };
                 if (eventBranchOptions.length > 0) {
@@ -2463,8 +2481,13 @@
                         throw new Error(message || result.message || 'Jadwal tidak dapat disimpan.');
                     }
                     formDialog.close();
-                    scheduleSuccess.textContent = isUpdate ? 'Jadwal berhasil diperbarui.' : 'Jadwal berhasil dibuat.';
-                    scheduleSuccess.hidden = false;
+                    if (result.warning) {
+                        scheduleWarning.textContent = result.warning;
+                        scheduleWarning.hidden = false;
+                    } else {
+                        scheduleSuccess.textContent = isUpdate ? 'Jadwal berhasil diperbarui.' : 'Jadwal berhasil dibuat.';
+                        scheduleSuccess.hidden = false;
+                    }
                     await loadEvents();
                 } catch (error) {
                     errorBox.textContent = error.message;

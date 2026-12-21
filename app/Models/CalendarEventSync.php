@@ -13,6 +13,7 @@ class CalendarEventSync extends Model
         'google_event_id',
         'google_event_key',
         'etag',
+        'local_hash',
         'generation',
         'sync_status',
         'google_updated_at',

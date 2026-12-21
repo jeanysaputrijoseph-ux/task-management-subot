@@ -18,6 +18,9 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prependToGroup('web', TabSessionMiddleware::class);
+        $middleware->preventRequestForgery(except: [
+            'schedule/google/webhook',
+        ]);
         $middleware->alias([
             'active' => EnsureActiveUser::class,
         ]);

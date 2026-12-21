@@ -14424,6 +14424,18 @@ html.sidebar-collapsed .sidebar .navigation__group {
     margin: 0;
 }
 
+.schedule-page__warning {
+    margin: 0;
+    border: 1px solid #f1d39c;
+    border-left: 4px solid #d98b22;
+    border-radius: 10px;
+    padding: 11px 14px;
+    background: #fff8eb;
+    color: #825314;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
 .schedule-dialog--form > form:last-child {
     display: grid;
     flex: 1 1 auto;

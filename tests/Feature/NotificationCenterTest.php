@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Branch;
+use App\Models\CalendarEvent;
 use App\Models\Division;
 use App\Models\Task;
 use App\Models\TaskAssignee;
@@ -37,6 +38,25 @@ class NotificationCenterTest extends TestCase
             ->assertJsonCount(1, 'notifications')
             ->assertJsonPath('notifications.0.id', $visibleNotification)
             ->assertJsonPath('notifications.0.task_title', $visibleTask->title)
+            ->assertJsonPath('unread_count', 1);
+    }
+
+    public function test_notification_feed_returns_only_schedule_reminders_for_visible_events(): void
+    {
+        $recipient = User::factory()->create(['role' => 'staff']);
+        $otherUser = User::factory()->create(['role' => 'staff']);
+        $visibleEvent = $this->createPrivateCalendarEvent($recipient, 'Jadwal yang terlihat');
+        $invisibleEvent = $this->createPrivateCalendarEvent($otherUser, 'Jadwal privat');
+        $notificationId = $this->createScheduleNotification($recipient, $visibleEvent, 'visible-schedule-event');
+        $this->createScheduleNotification($recipient, $invisibleEvent, 'invisible-schedule-event');
+
+        $this->actingAs($recipient)
+            ->getJson(route('notifications.index'))
+            ->assertOk()
+            ->assertJsonCount(1, 'notifications')
+            ->assertJsonPath('notifications.0.id', $notificationId)
+            ->assertJsonPath('notifications.0.calendar_event_id', $visibleEvent->id)
+            ->assertJsonPath('notifications.0.schedule_title', $visibleEvent->title)
             ->assertJsonPath('unread_count', 1);
     }
 
@@ -148,6 +168,49 @@ class NotificationCenterTest extends TestCase
                 'task_title' => $task->title,
                 'sender' => 'Admin',
                 'url' => route('tasks.index', ['task' => $task->id]),
+            ], JSON_THROW_ON_ERROR),
+            'read_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return $notificationId;
+    }
+
+    private function createPrivateCalendarEvent(User $owner, string $title): CalendarEvent
+    {
+        $event = CalendarEvent::query()->create([
+            'created_by' => $owner->id,
+            'owner_id' => $owner->id,
+            'source' => 'manual',
+            'event_type' => 'meeting',
+            'visibility' => 'private',
+            'title' => $title,
+            'starts_at' => now()->addDay(),
+            'ends_at' => now()->addDay()->addHour(),
+            'timezone' => 'Asia/Jakarta',
+        ]);
+        $event->participants()->attach($owner);
+
+        return $event;
+    }
+
+    private function createScheduleNotification(User $recipient, CalendarEvent $event, string $eventKey): string
+    {
+        $notificationId = (string) Str::uuid();
+        DB::table('notifications')->insert([
+            'id' => $notificationId,
+            'type' => 'schedule.reminder',
+            'notifiable_type' => User::class,
+            'notifiable_id' => $recipient->id,
+            'calendar_event_id' => $event->id,
+            'task_id' => null,
+            'event_key' => $eventKey,
+            'data' => json_encode([
+                'title' => 'Pengingat jadwal',
+                'description' => 'Jadwal segera dimulai.',
+                'schedule_title' => $event->title,
+                'url' => route('schedule.index'),
             ], JSON_THROW_ON_ERROR),
             'read_at' => null,
             'created_at' => now(),

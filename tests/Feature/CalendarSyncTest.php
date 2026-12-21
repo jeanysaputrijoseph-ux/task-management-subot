@@ -671,4 +671,176 @@ class CalendarSyncTest extends TestCase
             && $request->data()['summary'] === 'Agenda cabang'
             && ! array_key_exists('id', $request->data()));
     }
+
+    public function test_webhook_channel_is_renewed_before_expiration_and_the_old_channel_is_stopped(): void
+    {
+        $this->travelTo(now());
+        config(['services.google_calendar.webhook_uri' => 'https://app.example.test/schedule/google/webhook']);
+        $user = User::factory()->create(['role' => 'staff']);
+        $connection = CalendarConnection::query()->create([
+            'user_id' => $user->id,
+            'google_id' => 'google-account-renewal',
+            'email' => 'renewal@example.com',
+            'access_token' => 'active-access-token',
+            'refresh_token' => 'active-refresh-token',
+            'expires_at' => now()->addHour(),
+        ]);
+        $oldChannel = $connection->watchChannels()->create([
+            'channel_id' => 'old-channel',
+            'channel_token_hash' => hash('sha256', 'old-token'),
+            'resource_id' => 'old-resource',
+            'status' => 'active',
+            'expires_at' => now()->addHours(12),
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://www.googleapis.com/calendar/v3/calendars/primary/events/watch' => function (Request $request) {
+                return Http::response([
+                    'id' => $request->data()['id'],
+                    'resourceId' => 'new-resource',
+                    'expiration' => now()->addDays(6)->getTimestamp() * 1000,
+                ]);
+            },
+            'https://www.googleapis.com/calendar/v3/channels/stop' => Http::response([], 200),
+        ]);
+
+        app(GoogleCalendarSyncService::class)->ensureWatchChannel($connection);
+
+        $this->assertDatabaseMissing('google_calendar_watch_channels', ['id' => $oldChannel->id]);
+        $this->assertDatabaseHas('google_calendar_watch_channels', [
+            'calendar_connection_id' => $connection->id,
+            'resource_id' => 'new-resource',
+            'status' => 'active',
+        ]);
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
+            && $request->url() === 'https://www.googleapis.com/calendar/v3/calendars/primary/events/watch'
+            && $request->data()['address'] === 'https://app.example.test/schedule/google/webhook');
+        Http::assertSent(fn (Request $request): bool => $request->url() === 'https://www.googleapis.com/calendar/v3/channels/stop'
+            && $request->data()['id'] === 'old-channel'
+            && $request->data()['resourceId'] === 'old-resource');
+    }
+
+    public function test_google_change_wins_when_its_timestamp_is_newer_than_the_local_change(): void
+    {
+        $this->travelTo(now()->setTime(8, 0));
+        $user = User::factory()->create(['role' => 'super_admin']);
+        $connection = CalendarConnection::query()->create([
+            'user_id' => $user->id,
+            'google_id' => 'google-account-timestamp',
+            'email' => 'timestamp@example.com',
+            'access_token' => 'active-access-token',
+            'expires_at' => now()->addHour(),
+        ]);
+        $start = now()->addDay();
+        $event = CalendarEvent::query()->create([
+            'created_by' => $user->id,
+            'owner_id' => $user->id,
+            'source' => 'manual',
+            'event_type' => 'meeting',
+            'visibility' => 'private',
+            'title' => 'Judul lokal yang lebih lama',
+            'starts_at' => $start,
+            'ends_at' => $start->copy()->addHour(),
+            'timezone' => 'Asia/Jakarta',
+        ]);
+        $event->participants()->attach($user);
+        $event->forceFill(['updated_at' => now()->subMinute()])->saveQuietly();
+        CalendarEventSync::query()->create([
+            'calendar_event_id' => $event->id,
+            'user_id' => $user->id,
+            'google_event_id' => 'timestamp-google-event',
+            'google_event_key' => hash('sha256', 'timestamp-google-event'),
+            'etag' => '"etag-old"',
+            'google_updated_at' => now()->subHour(),
+            'last_synced_at' => now()->subHour(),
+            'sync_status' => 'synced',
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://www.googleapis.com/calendar/v3/calendars/primary/events/timestamp-google-event' => Http::response([
+                'id' => 'timestamp-google-event',
+                'etag' => '"etag-new"',
+                'updated' => now()->toIso8601String(),
+                'status' => 'confirmed',
+                'summary' => 'Judul Google yang lebih baru',
+                'start' => ['dateTime' => $start->toIso8601String(), 'timeZone' => 'Asia/Jakarta'],
+                'end' => ['dateTime' => $start->copy()->addHour()->toIso8601String(), 'timeZone' => 'Asia/Jakarta'],
+                'visibility' => 'private',
+                'extendedProperties' => ['private' => ['sukarobot_event_type' => 'meeting']],
+                'reminders' => ['useDefault' => true],
+            ]),
+        ]);
+
+        app(GoogleCalendarSyncService::class)->syncEvent((int) $event->id, (int) $user->id);
+
+        $this->assertSame('Judul Google yang lebih baru', $event->fresh()->title);
+        $this->assertDatabaseHas('calendar_event_syncs', [
+            'calendar_event_id' => $event->id,
+            'sync_status' => 'synced',
+        ]);
+    }
+
+    public function test_google_change_without_a_comparable_timestamp_is_logged_without_overwriting_local_data(): void
+    {
+        $this->travelTo(now()->setTime(8, 0));
+        $user = User::factory()->create(['role' => 'super_admin']);
+        CalendarConnection::query()->create([
+            'user_id' => $user->id,
+            'google_id' => 'google-account-conflict',
+            'email' => 'conflict@example.com',
+            'access_token' => 'active-access-token',
+            'expires_at' => now()->addHour(),
+        ]);
+        $start = now()->addDay();
+        $event = CalendarEvent::query()->create([
+            'created_by' => $user->id,
+            'owner_id' => $user->id,
+            'source' => 'manual',
+            'event_type' => 'meeting',
+            'visibility' => 'private',
+            'title' => 'Judul lokal harus dipertahankan',
+            'starts_at' => $start,
+            'ends_at' => $start->copy()->addHour(),
+            'timezone' => 'Asia/Jakarta',
+        ]);
+        $event->participants()->attach($user);
+        $event->forceFill(['updated_at' => now()->subMinute()])->saveQuietly();
+        CalendarEventSync::query()->create([
+            'calendar_event_id' => $event->id,
+            'user_id' => $user->id,
+            'google_event_id' => 'conflict-google-event',
+            'google_event_key' => hash('sha256', 'conflict-google-event'),
+            'etag' => '"etag-old"',
+            'last_synced_at' => now()->subHour(),
+            'sync_status' => 'synced',
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://www.googleapis.com/calendar/v3/calendars/primary/events/conflict-google-event' => Http::response([
+                'id' => 'conflict-google-event',
+                'etag' => '"etag-new"',
+                'status' => 'confirmed',
+                'summary' => 'Perubahan Google tanpa timestamp',
+                'start' => ['dateTime' => $start->toIso8601String(), 'timeZone' => 'Asia/Jakarta'],
+                'end' => ['dateTime' => $start->copy()->addHour()->toIso8601String(), 'timeZone' => 'Asia/Jakarta'],
+                'visibility' => 'private',
+                'extendedProperties' => ['private' => ['sukarobot_event_type' => 'meeting']],
+                'reminders' => ['useDefault' => true],
+            ]),
+        ]);
+
+        app(GoogleCalendarSyncService::class)->syncEvent((int) $event->id, (int) $user->id);
+
+        $this->assertSame('Judul lokal harus dipertahankan', $event->fresh()->title);
+        $this->assertDatabaseHas('calendar_event_syncs', [
+            'calendar_event_id' => $event->id,
+            'sync_status' => 'conflict',
+        ]);
+        $this->assertDatabaseHas('activity_logs', [
+            'user_id' => $user->id,
+            'action' => 'calendar_event.sync_conflict',
+            'object_id' => $event->id,
+            'result' => 'conflict',
+        ]);
+    }
 }

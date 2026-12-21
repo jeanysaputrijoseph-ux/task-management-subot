@@ -21,6 +21,9 @@ use Illuminate\Support\Facades\Route;
 Route::redirect('/', '/dashboard-super-admin');
 Route::redirect('/dashboard', '/dashboard-super-admin')->name('dashboard.legacy');
 
+Route::post('/schedule/google/webhook', [GoogleCalendarController::class, 'webhook'])
+    ->name('schedule.google.webhook');
+
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'create'])->name('login');
     Route::post('/login', [AuthController::class, 'store'])->middleware('throttle:6,1')->name('login.store');

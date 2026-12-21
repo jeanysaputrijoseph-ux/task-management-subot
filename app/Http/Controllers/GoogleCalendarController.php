@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\EnsureGoogleCalendarWatchChannel;
 use App\Jobs\SyncGoogleCalendarAccount;
 use App\Models\ActivityLog;
 use App\Models\CalendarConnection;
+use App\Models\GoogleCalendarWatchChannel;
 use App\Services\GoogleCalendarClient;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -13,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 
 class GoogleCalendarController extends Controller
 {
@@ -108,6 +111,7 @@ class GoogleCalendarController extends Controller
             ]);
 
             SyncGoogleCalendarAccount::dispatch((int) $request->user()->id)->afterCommit();
+            EnsureGoogleCalendarWatchChannel::dispatch((int) $request->user()->id, true)->afterCommit();
         }, attempts: 3);
 
         return redirect()->route($returnRoute)
@@ -119,6 +123,26 @@ class GoogleCalendarController extends Controller
         $connection = CalendarConnection::query()->where('user_id', $request->user()->id)->first();
         if ($connection === null) {
             return redirect()->route('settings.index');
+        }
+
+        foreach ($connection->watchChannels()->where('status', 'active')->get() as $channel) {
+            if (! is_string($channel->resource_id) || $channel->resource_id === '') {
+                $channel->delete();
+
+                continue;
+            }
+
+            try {
+                $client->stopChannel($connection->access_token, $channel->channel_id, $channel->resource_id);
+                $channel->delete();
+            } catch (ConnectionException|RequestException $exception) {
+                Log::warning('Google Calendar webhook channel could not be stopped during disconnect.', [
+                    'user_id' => $request->user()->id,
+                    'channel_id' => $channel->channel_id,
+                    'exception' => $exception::class,
+                ]);
+                $channel->delete();
+            }
         }
 
         try {
@@ -162,5 +186,69 @@ class GoogleCalendarController extends Controller
 
         return redirect()->route($returnRoute)
             ->with('status', 'Sinkronisasi Google Calendar dimulai.');
+    }
+
+    public function webhook(Request $request): Response
+    {
+        $channelId = $request->header('X-Goog-Channel-ID');
+        $channelToken = $request->header('X-Goog-Channel-Token');
+        $resourceId = $request->header('X-Goog-Resource-ID');
+        $resourceState = $request->header('X-Goog-Resource-State');
+        $messageNumber = filter_var(
+            $request->header('X-Goog-Message-Number'),
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]],
+        );
+
+        if (! is_string($channelId)
+            || ! is_string($channelToken)
+            || ! is_string($resourceId)
+            || $resourceId === ''
+            || ! is_int($messageNumber)) {
+            return response('', 404);
+        }
+
+        $channel = GoogleCalendarWatchChannel::query()
+            ->with('connection')
+            ->where('channel_id', $channelId)
+            ->whereIn('status', ['pending', 'active'])
+            ->first();
+
+        if ($channel === null
+            || ! hash_equals($channel->channel_token_hash, hash('sha256', $channelToken))) {
+            return response('', 404);
+        }
+
+        if ($channel->expires_at?->isPast()
+            || ($channel->resource_id !== null && ! hash_equals($channel->resource_id, $resourceId))
+            || ! in_array($resourceState, ['sync', 'exists', 'not_exists'], true)) {
+            return response()->noContent();
+        }
+
+        $updates = [
+            'last_message_number' => $messageNumber,
+            'updated_at' => now(),
+        ];
+        if ($channel->resource_id === null) {
+            $updates['resource_id'] = $resourceId;
+        }
+
+        $accepted = GoogleCalendarWatchChannel::query()
+            ->whereKey($channel->id)
+            ->where(function ($query) use ($messageNumber): void {
+                $query->whereNull('last_message_number')
+                    ->orWhere('last_message_number', '<', $messageNumber);
+            })
+            ->update($updates);
+
+        if ($accepted === 0 || $resourceState === 'sync') {
+            return response()->noContent();
+        }
+
+        if ($channel->connection !== null) {
+            SyncGoogleCalendarAccount::dispatch((int) $channel->connection->user_id);
+        }
+
+        return response()->noContent();
     }
 }

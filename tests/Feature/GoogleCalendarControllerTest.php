@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\EnsureGoogleCalendarWatchChannel;
 use App\Jobs\SyncGoogleCalendarAccount;
 use App\Models\CalendarConnection;
 use App\Models\User;
@@ -37,7 +38,7 @@ class GoogleCalendarControllerTest extends TestCase
                 'email_verified' => true,
             ]),
         ]);
-        Queue::fake([SyncGoogleCalendarAccount::class]);
+        Queue::fake([SyncGoogleCalendarAccount::class, EnsureGoogleCalendarWatchChannel::class]);
 
         $connectResponse = $this->actingAs($user)->get(route('schedule.google.connect', ['return_to' => 'settings']));
         $connectResponse->assertRedirect();
@@ -63,6 +64,8 @@ class GoogleCalendarControllerTest extends TestCase
             'action' => 'calendar.google_connected',
         ]);
         Queue::assertPushed(SyncGoogleCalendarAccount::class, fn (SyncGoogleCalendarAccount $job): bool => $job->userId === $user->id);
+        Queue::assertPushed(EnsureGoogleCalendarWatchChannel::class, fn (EnsureGoogleCalendarWatchChannel $job): bool => $job->userId === $user->id
+            && $job->forceRenew);
     }
 
     public function test_oauth_callback_rejects_a_state_mismatch_without_connecting_an_account(): void
@@ -107,12 +110,19 @@ class GoogleCalendarControllerTest extends TestCase
     {
         $user = User::factory()->create(['role' => 'staff']);
         $otherUser = User::factory()->create(['role' => 'staff']);
-        CalendarConnection::query()->create([
+        $connection = CalendarConnection::query()->create([
             'user_id' => $user->id,
             'google_id' => 'google-account-owned',
             'email' => 'owned-calendar@example.com',
             'access_token' => 'owned-access-token',
             'refresh_token' => 'owned-refresh-token',
+        ]);
+        $channel = $connection->watchChannels()->create([
+            'channel_id' => 'owned-channel',
+            'channel_token_hash' => hash('sha256', 'owned-channel-token'),
+            'resource_id' => 'owned-resource',
+            'status' => 'active',
+            'expires_at' => now()->addDays(2),
         ]);
         CalendarConnection::query()->create([
             'user_id' => $otherUser->id,
@@ -124,6 +134,7 @@ class GoogleCalendarControllerTest extends TestCase
 
         Http::preventStrayRequests();
         Http::fake([
+            'https://www.googleapis.com/calendar/v3/channels/stop' => Http::response([], 200),
             'https://oauth2.googleapis.com/revoke' => Http::response([], 200),
         ]);
 
@@ -132,9 +143,13 @@ class GoogleCalendarControllerTest extends TestCase
             ->assertRedirect(route('settings.index'));
 
         $this->assertDatabaseMissing('calendar_connections', ['user_id' => $user->id]);
+        $this->assertDatabaseMissing('google_calendar_watch_channels', ['id' => $channel->id]);
         $this->assertDatabaseHas('calendar_connections', ['user_id' => $otherUser->id]);
         Http::assertSent(fn (HttpRequest $request): bool => $request->url() === 'https://oauth2.googleapis.com/revoke'
             && $request['token'] === 'owned-refresh-token');
+        Http::assertSent(fn (HttpRequest $request): bool => $request->url() === 'https://www.googleapis.com/calendar/v3/channels/stop'
+            && $request['id'] === 'owned-channel'
+            && $request['resourceId'] === 'owned-resource');
     }
 
     public function test_sync_from_settings_queues_the_account_sync_and_returns_to_settings(): void
@@ -154,5 +169,77 @@ class GoogleCalendarControllerTest extends TestCase
             ->assertRedirect(route('settings.index'));
 
         Queue::assertPushed(SyncGoogleCalendarAccount::class, fn (SyncGoogleCalendarAccount $job): bool => $job->userId === $user->id);
+    }
+
+    public function test_webhook_ignores_initial_and_duplicate_messages_and_queues_changed_events_once(): void
+    {
+        $user = User::factory()->create(['role' => 'staff']);
+        $connection = CalendarConnection::query()->create([
+            'user_id' => $user->id,
+            'google_id' => 'google-account-owned',
+            'email' => 'owned-calendar@example.com',
+            'access_token' => 'owned-access-token',
+            'refresh_token' => 'owned-refresh-token',
+        ]);
+        $connection->watchChannels()->create([
+            'channel_id' => 'channel-id-1',
+            'channel_token_hash' => hash('sha256', 'valid-channel-token'),
+            'resource_id' => 'resource-id-1',
+            'status' => 'active',
+            'expires_at' => now()->addDays(2),
+        ]);
+        Queue::fake([SyncGoogleCalendarAccount::class]);
+        $headers = [
+            'X-Goog-Channel-ID' => 'channel-id-1',
+            'X-Goog-Channel-Token' => 'valid-channel-token',
+            'X-Goog-Resource-ID' => 'resource-id-1',
+            'X-Goog-Resource-State' => 'sync',
+            'X-Goog-Message-Number' => '1',
+        ];
+
+        $this->postJson(route('schedule.google.webhook'), [], $headers)->assertNoContent();
+        $headers['X-Goog-Resource-State'] = 'exists';
+        $headers['X-Goog-Message-Number'] = '2';
+        $this->postJson(route('schedule.google.webhook'), [], $headers)->assertNoContent();
+        $this->postJson(route('schedule.google.webhook'), [], $headers)->assertNoContent();
+
+        Queue::assertPushed(SyncGoogleCalendarAccount::class, 1);
+        $this->assertDatabaseHas('google_calendar_watch_channels', [
+            'channel_id' => 'channel-id-1',
+            'last_message_number' => 2,
+        ]);
+    }
+
+    public function test_webhook_rejects_an_invalid_channel_token(): void
+    {
+        $user = User::factory()->create(['role' => 'staff']);
+        $connection = CalendarConnection::query()->create([
+            'user_id' => $user->id,
+            'google_id' => 'google-account-owned',
+            'email' => 'owned-calendar@example.com',
+            'access_token' => 'owned-access-token',
+        ]);
+        $connection->watchChannels()->create([
+            'channel_id' => 'channel-id-2',
+            'channel_token_hash' => hash('sha256', 'valid-channel-token'),
+            'resource_id' => 'resource-id-2',
+            'status' => 'active',
+            'expires_at' => now()->addDays(2),
+        ]);
+        Queue::fake([SyncGoogleCalendarAccount::class]);
+
+        $this->postJson(route('schedule.google.webhook'), [], [
+            'X-Goog-Channel-ID' => 'channel-id-2',
+            'X-Goog-Channel-Token' => 'invalid-token',
+            'X-Goog-Resource-ID' => 'resource-id-2',
+            'X-Goog-Resource-State' => 'exists',
+            'X-Goog-Message-Number' => '1',
+        ])->assertNotFound();
+
+        Queue::assertNothingPushed();
+        $this->assertDatabaseHas('google_calendar_watch_channels', [
+            'channel_id' => 'channel-id-2',
+            'last_message_number' => null,
+        ]);
     }
 }

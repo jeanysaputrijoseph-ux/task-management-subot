@@ -8,10 +8,34 @@ use App\Models\Branch;
 use App\Models\CalendarEvent;
 use App\Models\TaskAssignee;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class CalendarEventService
 {
+    public function hasTimeConflict(User $viewer, CalendarEvent $event): bool
+    {
+        $candidateInterval = $this->eventInterval($event);
+        if ($candidateInterval === null) {
+            return false;
+        }
+
+        return CalendarEvent::query()
+            ->visibleTo($viewer)
+            ->whereNull('cancelled_at')
+            ->where('calendar_events.id', '!=', $event->id)
+            ->get(['id', 'is_all_day', 'starts_at', 'ends_at', 'start_date', 'end_date', 'timezone'])
+            ->contains(function (CalendarEvent $existing) use ($candidateInterval): bool {
+                $existingInterval = $this->eventInterval($existing);
+                if ($existingInterval === null) {
+                    return false;
+                }
+
+                return $candidateInterval[0]->lt($existingInterval[1])
+                    && $candidateInterval[1]->gt($existingInterval[0]);
+            });
+    }
+
     /**
      * @param  array<string, mixed>  $attributes
      * @param  array<int, int>  $participantIds
@@ -358,6 +382,32 @@ class CalendarEventService
     }
 
     /**
+     * @return array{Carbon, Carbon}|null
+     */
+    private function eventInterval(CalendarEvent $event): ?array
+    {
+        if ($event->is_all_day) {
+            if ($event->start_date === null || $event->end_date === null) {
+                return null;
+            }
+
+            return [
+                Carbon::parse($event->start_date->toDateString(), $event->timezone)->startOfDay(),
+                Carbon::parse($event->end_date->toDateString(), $event->timezone)->addDay()->startOfDay(),
+            ];
+        }
+
+        if ($event->starts_at === null || $event->ends_at === null) {
+            return null;
+        }
+
+        return [
+            $event->starts_at->copy()->setTimezone($event->timezone),
+            $event->ends_at->copy()->setTimezone($event->timezone),
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function eventAuditValues(CalendarEvent $event): array
@@ -374,6 +424,9 @@ class CalendarEventService
             'end_date' => $event->end_date?->toDateString(),
             'timezone' => $event->timezone,
             'reminder_minutes' => $event->reminder_minutes,
+            'reminder_at' => $event->is_all_day
+                ? substr((string) ($event->reminder_at ?? '09:00'), 0, 5)
+                : null,
             'visibility' => $event->visibility,
             'branch_id' => $event->branch_id,
             'branch_ids' => $event->branches()

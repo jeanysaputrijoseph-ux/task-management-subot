@@ -31,12 +31,13 @@ if (root && toastContainer) {
         })[character]);
     }
 
-    function notificationUrl(value) {
+    function notificationUrl(value, notification) {
+        const fallback = notification?.calendar_event_id ? '/schedule' : '/tasks';
         try {
             const url = new URL(value, window.location.origin);
-            return url.origin === window.location.origin ? url.href : '/tasks';
+            return url.origin === window.location.origin ? url.href : fallback;
         } catch {
-            return '/tasks';
+            return fallback;
         }
     }
 
@@ -174,7 +175,8 @@ if (root && toastContainer) {
 
     function renderNotification(notification) {
         const read = Boolean(notification.read_at);
-        const url = escapeHtml(notificationUrl(notification.url));
+        const url = escapeHtml(notificationUrl(notification.url, notification));
+        const contextTitle = notification.schedule_title || notification.task_title || '';
         const sender = notification.sender
             ? `<span class="notification-item__sender">${escapeHtml(notification.sender)}</span>`
             : '';
@@ -186,7 +188,7 @@ if (root && toastContainer) {
                     <a href="${url}" data-notification-open="${escapeHtml(notification.id)}">
                         <strong>${escapeHtml(notification.title)}</strong>
                         <span>${escapeHtml(notification.description)}</span>
-                        <small>${escapeHtml(notification.task_title)}${sender ? ` · ${sender}` : ''}</small>
+                        <small>${escapeHtml(contextTitle)}${sender ? ` · ${sender}` : ''}</small>
                     </a>
                     <div class="notification-item__footer">
                         <time datetime="${escapeHtml(notification.created_at)}">${escapeHtml(relativeTime(notification.created_at))}</time>
@@ -223,20 +225,21 @@ if (root && toastContainer) {
             <div class="notification-empty">
                 <span class="material-symbols-outlined" aria-hidden="true">notifications_none</span>
                 <strong>Belum ada notifikasi</strong>
-                <span>Aktivitas tugas yang relevan akan muncul di sini.</span>
+                <span>Aktivitas tugas dan jadwal yang relevan akan muncul di sini.</span>
             </div>
         `;
     }
 
     function showToast(notification) {
+        const contextTitle = notification.schedule_title || notification.task_title || '';
         const toast = document.createElement('article');
         toast.className = 'notification-toast';
         toast.dataset.notificationToast = notification.id;
         toast.innerHTML = `
-            <a class="notification-toast__content" href="${escapeHtml(notificationUrl(notification.url))}" data-notification-open="${escapeHtml(notification.id)}">
+            <a class="notification-toast__content" href="${escapeHtml(notificationUrl(notification.url, notification))}" data-notification-open="${escapeHtml(notification.id)}">
                 <strong>${escapeHtml(notification.title)}</strong>
                 <span>${escapeHtml(notification.description)}</span>
-                <small>${escapeHtml(notification.task_title)}${notification.sender ? ` · ${escapeHtml(notification.sender)}` : ''}</small>
+                <small>${escapeHtml(contextTitle)}${notification.sender ? ` · ${escapeHtml(notification.sender)}` : ''}</small>
             </a>
             <button type="button" class="notification-toast__close" data-notification-dismiss="${escapeHtml(notification.id)}" aria-label="Tutup notifikasi">
                 <span class="material-symbols-outlined" aria-hidden="true">close</span>

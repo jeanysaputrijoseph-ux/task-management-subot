@@ -33,6 +33,7 @@ class CalendarEvent extends Model
         'description',
         'meeting_url',
         'reminder_minutes',
+        'reminder_at',
         'is_all_day',
         'starts_at',
         'ends_at',
