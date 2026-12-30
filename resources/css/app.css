@@ -3053,6 +3053,11 @@ html.sidebar-collapsed .sidebar__collapse .material-symbols-outlined {
     height: auto;
 }
 
+.login-card--centered h1,
+.login-card--centered p {
+    text-align: center;
+}
+
 .login-card h1 {
     margin: 0 0 8px;
     font: 700 28px 'Plus Jakarta Sans', sans-serif;
@@ -5894,18 +5899,24 @@ html.sidebar-collapsed .sidebar__collapse .material-symbols-outlined {
         position: relative;
         align-items: flex-start;
         flex-direction: column;
-        padding-right: 56px;
+        padding-right: 15px;
+        text-align: left;
+    }
+
+    .task-detail-heading,
+    .task-detail-heading__main,
+    .task-detail-heading__main h2 {
+        width: 100%;
+        text-align: left;
     }
 
     .task-detail-dialog .task-detail-header-actions {
         width: 100%;
-        justify-content: flex-start;
+        justify-content: space-between;
     }
 
     .task-detail-dialog .task-detail-close-button {
-        position: absolute;
-        top: 12px;
-        right: 12px;
+        position: static;
     }
 
     .task-detail-dialog .task-assignment__header {
@@ -21021,5 +21032,381 @@ html.sidebar-collapsed .sidebar .navigation__group {
 
     .task-comment-form__composer textarea {
         min-height: 58px;
+    }
+}
+
+.schedule-dialog.schedule-event-dialog[open] {
+    width: min(900px, calc(100vw - 40px));
+    max-height: min(88dvh, 840px);
+    border-radius: 18px;
+    padding: 24px 28px 0;
+}
+
+.schedule-dialog.schedule-event-dialog[open] .schedule-event-detail__header {
+    gap: 18px;
+    padding-bottom: 20px;
+}
+
+.schedule-event-detail__heading {
+    gap: 10px;
+}
+
+.schedule-dialog.schedule-event-dialog[open] .schedule-event-detail h2 {
+    color: #172033;
+    font-size: clamp(25px, 3vw, 32px);
+    font-weight: 700;
+    letter-spacing: -.035em;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
+
+.schedule-event-detail__badge {
+    width: fit-content;
+    gap: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+.schedule-event-detail__heading > .schedule-event-detail__badge:not([class*="badge--"]) {
+    color: #a64d00;
+    background: #fff2e5;
+}
+
+.schedule-event-detail__heading-meta {
+    gap: 9px 14px;
+    margin-top: 1px;
+}
+
+.schedule-event-detail__sync-status {
+    gap: 6px;
+    font-size: 12px;
+}
+
+.schedule-event-detail__badge--scheduled {
+    color: #b45309;
+    background: #fff2e5;
+}
+
+.schedule-event-detail__badge--pending {
+    color: #475569;
+    background: #f1f5f9;
+}
+
+.schedule-dialog .schedule-dialog__close .icon-button {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+}
+
+#schedule-event-detail-content {
+    gap: 14px;
+    padding: 16px 2px 4px 0;
+}
+
+.schedule-event-detail__info {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.schedule-event-detail__info-item,
+.schedule-event-detail__info-item--wide {
+    grid-column: auto;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 15px 16px;
+    background: #fff;
+}
+
+.schedule-event-detail__info-item dt {
+    gap: 8px;
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.schedule-event-detail__info-item dt .material-symbols-outlined {
+    color: #f57c00;
+    font-size: 19px;
+}
+
+.schedule-event-detail__info-item dd {
+    margin-top: 10px;
+    color: #172033;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.schedule-event-detail__date-time {
+    gap: 5px;
+}
+
+.schedule-event-detail__date {
+    font-size: 17px;
+    letter-spacing: -.015em;
+}
+
+.schedule-event-detail__time {
+    color: #64748b;
+    font-size: 13px;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+}
+
+.schedule-event-detail__reminder {
+    display: grid;
+    justify-items: start;
+    gap: 9px;
+}
+
+.schedule-event-detail__reminder-edit {
+    display: inline-flex;
+    min-height: 34px;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid #fdba74;
+    border-radius: 9px;
+    padding: 5px 9px;
+    color: #a64d00;
+    background: #fffaf5;
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.schedule-event-detail__reminder-edit:hover {
+    border-color: #fb923c;
+    background: #fff2e5;
+}
+
+.schedule-event-detail__reminder-edit .material-symbols-outlined {
+    font-size: 16px;
+}
+
+.schedule-event-detail__info-item .schedule-event-detail__location-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: #172033;
+    text-decoration: none;
+}
+
+.schedule-event-detail__location-link:hover {
+    color: #c45f00;
+    text-decoration: underline;
+}
+
+.schedule-event-detail__location-link .material-symbols-outlined {
+    color: #64748b;
+    font-size: 17px;
+}
+
+.schedule-event-detail__participants {
+    gap: 7px;
+    max-height: 120px;
+}
+
+.schedule-event-detail__participants li {
+    gap: 7px;
+    border-color: #e2e8f0;
+    padding: 4px 10px 4px 4px;
+    font-size: 12px;
+}
+
+.schedule-event-detail__participant-avatar {
+    width: 26px;
+    height: 26px;
+    flex-basis: 26px;
+    color: #047857;
+    background: #d1fae5;
+    font-size: 10px;
+}
+
+.schedule-event-detail__supplement,
+.schedule-event-detail__meeting {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 15px 16px;
+}
+
+.schedule-event-detail__supplement h3,
+.schedule-event-detail__meeting-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    color: #172033;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.schedule-event-detail__supplement p {
+    color: #475569;
+}
+
+.schedule-event-detail__meeting-label .material-symbols-outlined {
+    color: #f57c00;
+    font-size: 19px;
+}
+
+.schedule-event-detail__meeting-field {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 11px;
+    padding: 5px;
+    background: #f8fafc;
+}
+
+.schedule-event-detail a.schedule-event-detail__meeting-url {
+    min-width: 0;
+    flex: 1 1 auto;
+    padding: 4px 7px;
+    color: #475569;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.5;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.schedule-event-detail a.schedule-event-detail__meeting-url:hover {
+    color: #c45f00;
+    text-decoration: underline;
+}
+
+.schedule-event-detail__meeting-empty {
+    margin: 0;
+    color: #64748b;
+    font-size: 13px;
+}
+
+.schedule-dialog .schedule-event-detail__meeting-copy {
+    min-width: 42px;
+    min-height: 42px;
+    flex: 0 0 auto;
+    margin-left: auto;
+    border-radius: 9px;
+    padding-inline: 10px;
+    white-space: nowrap;
+}
+
+.schedule-dialog .schedule-event-detail__meeting-copy:hover {
+    color: #c45f00;
+}
+
+.schedule-event-detail__task-link {
+    width: fit-content;
+}
+
+.schedule-event-detail__actions {
+    gap: 10px;
+    border-color: #e2e8f0;
+    margin-top: 0;
+    padding: 14px 0 18px;
+}
+
+.schedule-event-detail__actions .button {
+    min-height: 46px;
+    gap: 8px;
+    border-radius: 11px;
+    padding-inline: 18px;
+    font-size: 13px;
+}
+
+.schedule-event-detail__actions .button--danger {
+    border: 1px solid #fecaca;
+    color: #b42318;
+    background: #fff;
+}
+
+.schedule-event-detail__actions .button--danger:hover {
+    border-color: #fca5a5;
+    background: #fff7f7;
+}
+
+.schedule-event-detail__actions .button:focus-visible,
+.schedule-dialog .schedule-dialog__close .icon-button:focus-visible {
+    outline: 3px solid rgb(245 124 0 / 35%);
+    outline-offset: 2px;
+}
+
+@media (max-width: 760px) {
+    .schedule-dialog.schedule-event-dialog[open] {
+        width: min(700px, calc(100vw - 32px));
+        padding: 22px 22px 0;
+    }
+
+    .schedule-event-detail__info {
+        gap: 10px;
+    }
+
+    .schedule-event-detail__info-item,
+    .schedule-event-detail__info-item--wide {
+        padding: 13px;
+    }
+}
+
+@media (max-width: 560px) {
+    .schedule-dialog.schedule-event-dialog[open] {
+        inset: 0;
+        width: 100vw;
+        height: 100dvh;
+        max-height: 100dvh;
+        border: 0;
+        border-radius: 0;
+        padding: 18px 16px 0;
+        transform: none;
+    }
+
+    .schedule-dialog.schedule-event-dialog[open] .schedule-event-detail__header {
+        gap: 12px;
+        padding-bottom: 16px;
+    }
+
+    .schedule-dialog.schedule-event-dialog[open] .schedule-event-detail h2 {
+        font-size: 25px;
+    }
+
+    #schedule-event-detail-content {
+        gap: 11px;
+        padding-top: 12px;
+    }
+
+    .schedule-event-detail__info {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 9px;
+    }
+
+    .schedule-event-detail__info-item,
+    .schedule-event-detail__info-item--wide {
+        padding: 13px 14px;
+    }
+
+    .schedule-event-detail__meeting-field {
+        gap: 6px;
+    }
+
+    .schedule-event-detail__actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        padding: 11px 0 max(14px, env(safe-area-inset-bottom));
+    }
+
+    .schedule-event-detail__actions .button {
+        width: 100%;
+        min-height: 46px;
+        justify-content: center;
+        padding-inline: 9px;
+    }
+
+    .schedule-event-detail__actions .schedule-event-detail__meeting-join {
+        grid-column: 1 / -1;
     }
 }

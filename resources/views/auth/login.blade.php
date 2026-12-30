@@ -14,11 +14,8 @@
 </head>
 <body class="dashboard-body">
     <main class="login-page">
-        <form class="card login-card" method="POST" action="{{ route('login.store', ['tab_id' => request()->attributes->get('tab_session_id')]) }}">
+        <form class="card login-card login-card--centered" method="POST" action="{{ route('login.store', ['tab_id' => request()->attributes->get('tab_session_id')]) }}">
             @csrf
-            <a class="login-card__brand" href="{{ route('login') }}" aria-label="Sukarobot Academy">
-                <img class="login-card__logo" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
-            </a>
             <div>
                 <h1>Masuk ke Dasbor</h1>
                 <p>Gunakan akun yang telah disiapkan oleh administrator.</p>

@@ -29,15 +29,21 @@ class TabSessionMiddleware
                 ->header('Referrer-Policy', 'same-origin');
         }
 
+        $isSsoCallback = $request->routeIs('sso.project-b.callback');
         $contextWasProvided = $request->query->has(self::QUERY_PARAMETER)
-            || $request->routeIs('schedule.google.callback');
+            || $request->routeIs('schedule.google.callback')
+            || $isSsoCallback;
         $baseCookieName = $this->session->getName();
         $this->session->setName($baseCookieName.'-tab-'.hash('sha256', $tabId));
         $request->attributes->set('tab_session_id', $tabId);
 
         try {
             $response = $next($request);
-            $response->headers->set('Referrer-Policy', 'same-origin');
+            $response->headers->set('Referrer-Policy', $isSsoCallback ? 'no-referrer' : 'same-origin');
+
+            if ($isSsoCallback) {
+                $response->headers->set('Cache-Control', 'no-store, private');
+            }
 
             if ($contextWasProvided && $response instanceof RedirectResponse) {
                 $this->preserveTabContext($request, $response, $tabId);

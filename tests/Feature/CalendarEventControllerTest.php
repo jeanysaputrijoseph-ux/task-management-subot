@@ -39,6 +39,14 @@ class CalendarEventControllerTest extends TestCase
             ->assertSee('Pembuat Jadwal')
             ->assertSee('Tanggal mulai')
             ->assertSee('Tanggal akhir')
+            ->assertSeeInOrder([
+                '<span>Lokasi</span>',
+                'name="location"',
+                '<span>Tautan rapat</span>',
+                'name="meeting_url"',
+            ], false)
+            ->assertSee('maxlength="255"', false)
+            ->assertSee('placeholder="Contoh: Jl. A. Yani No. 283, Kota Sukabumi."', false)
             ->assertSee('Atur Ulang Filter')
             ->assertSee('data-select-all-branches-label', false)
             ->assertSee('Pilih semua')
@@ -195,6 +203,130 @@ class CalendarEventControllerTest extends TestCase
 
         $this->assertDatabaseMissing('calendar_events', [
             'title' => 'Jadwal dengan URL tidak aman',
+        ]);
+    }
+
+    public function test_schedule_location_is_saved_and_returned_when_created_and_listed(): void
+    {
+        $this->travelTo(Carbon::parse('2026-06-15 09:00:00'));
+
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $startsAt = now()->addDay()->setTime(10, 0);
+        $location = 'Jl. A. Yani No. 283, Kota Sukabumi';
+        $response = $this->actingAs($admin)->postJson(route('schedule.events.store'), [
+            'title' => 'Rapat berlokasi',
+            'event_type' => 'meeting',
+            'location' => $location,
+            'is_all_day' => false,
+            'starts_at' => $startsAt->format('Y-m-d\TH:i'),
+            'ends_at' => $startsAt->copy()->addHour()->format('Y-m-d\TH:i'),
+            'timezone' => 'Asia/Jakarta',
+            'participant_ids' => [],
+        ])
+            ->assertCreated()
+            ->assertJsonPath('event.location', $location);
+        $event = CalendarEvent::query()->findOrFail($response->json('event.id'));
+
+        $this->assertSame($location, $event->location);
+        $this->assertDatabaseHas('calendar_events', [
+            'id' => $event->id,
+            'location' => $location,
+        ]);
+
+        $this->getJson(route('schedule.events.index', [
+            'start' => $startsAt->toDateString(),
+            'end' => $startsAt->toDateString(),
+        ]))
+            ->assertOk()
+            ->assertJsonPath('data.0.location', $location);
+    }
+
+    public function test_schedule_can_be_created_without_a_location(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $startsAt = now()->addDay()->setTime(10, 0);
+
+        $response = $this->actingAs($admin)->postJson(route('schedule.events.store'), [
+            'title' => 'Rapat tanpa lokasi',
+            'event_type' => 'meeting',
+            'is_all_day' => false,
+            'starts_at' => $startsAt->format('Y-m-d\TH:i'),
+            'ends_at' => $startsAt->copy()->addHour()->format('Y-m-d\TH:i'),
+            'timezone' => 'Asia/Jakarta',
+            'participant_ids' => [],
+        ])
+            ->assertCreated()
+            ->assertJsonPath('event.location', null);
+
+        $this->assertDatabaseHas('calendar_events', [
+            'id' => $response->json('event.id'),
+            'location' => null,
+        ]);
+    }
+
+    public function test_schedule_location_can_be_updated_and_cleared(): void
+    {
+        $this->travelTo(Carbon::parse('2026-06-15 09:00:00'));
+
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $startsAt = now()->addDay()->setTime(10, 0);
+        $payload = [
+            'title' => 'Rapat yang dapat diubah',
+            'event_type' => 'meeting',
+            'location' => 'Lokasi lama',
+            'is_all_day' => false,
+            'starts_at' => $startsAt->format('Y-m-d\TH:i'),
+            'ends_at' => $startsAt->copy()->addHour()->format('Y-m-d\TH:i'),
+            'timezone' => 'Asia/Jakarta',
+            'participant_ids' => [],
+        ];
+        $created = $this->actingAs($admin)
+            ->postJson(route('schedule.events.store'), $payload)
+            ->assertCreated();
+        $event = CalendarEvent::query()->findOrFail($created->json('event.id'));
+
+        $this->putJson(route('schedule.events.update', $event), array_replace($payload, [
+            'location' => 'Lokasi baru',
+        ]))
+            ->assertOk()
+            ->assertJsonPath('event.location', 'Lokasi baru');
+        $this->assertDatabaseHas('calendar_events', [
+            'id' => $event->id,
+            'location' => 'Lokasi baru',
+        ]);
+
+        $this->putJson(route('schedule.events.update', $event), array_replace($payload, [
+            'location' => null,
+        ]))
+            ->assertOk()
+            ->assertJsonPath('event.location', null);
+        $this->assertDatabaseHas('calendar_events', [
+            'id' => $event->id,
+            'location' => null,
+        ]);
+    }
+
+    public function test_schedule_rejects_a_location_longer_than_255_characters(): void
+    {
+        $admin = User::factory()->create(['role' => 'super_admin']);
+        $startsAt = now()->addDay()->setTime(10, 0);
+
+        $this->actingAs($admin)
+            ->postJson(route('schedule.events.store'), [
+                'title' => 'Lokasi terlalu panjang',
+                'event_type' => 'meeting',
+                'location' => str_repeat('a', 256),
+                'is_all_day' => false,
+                'starts_at' => $startsAt->format('Y-m-d\TH:i'),
+                'ends_at' => $startsAt->copy()->addHour()->format('Y-m-d\TH:i'),
+                'timezone' => 'Asia/Jakarta',
+                'participant_ids' => [],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['location']);
+
+        $this->assertDatabaseMissing('calendar_events', [
+            'title' => 'Lokasi terlalu panjang',
         ]);
     }
 

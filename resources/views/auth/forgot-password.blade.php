@@ -14,14 +14,12 @@
 </head>
 <body class="dashboard-body">
     <main class="login-page">
-        <form class="card login-card" method="POST" action="{{ route('password.email', ['tab_id' => request()->attributes->get('tab_session_id')]) }}">
+        <form class="card login-card login-card--centered" method="POST" action="{{ route('password.email', ['tab_id' => request()->attributes->get('tab_session_id')]) }}">
             @csrf
-            <a class="login-card__brand" href="{{ route('login') }}" aria-label="Sukarobot Academy">
-                <img class="login-card__logo" src="{{ asset('images/sukarobot-academy.png') }}" alt="Sukarobot Academy">
-            </a>
             <div>
                 <h1>Lupa kata sandi?</h1>
-                <p>Masukkan alamat email akun Anda. Jika cocok dengan akun, kami akan mengirimkan tautan untuk mengatur ulang kata sandi.</p>
+                <p>Masukkan alamat email akun Anda. Jika cocok dengan akun,<br>
+                    kami akan mengirimkan tautan untuk mengatur ulang kata sandi.</p>
             </div>
             @if (session('status'))
                 <div class="form-success" role="status">{{ session('status') }}</div>

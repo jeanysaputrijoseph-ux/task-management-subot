@@ -31,6 +31,7 @@ class CalendarEvent extends Model
         'visibility',
         'title',
         'description',
+        'location',
         'meeting_url',
         'reminder_minutes',
         'reminder_at',

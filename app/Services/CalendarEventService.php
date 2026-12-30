@@ -416,6 +416,7 @@ class CalendarEventService
             'title' => $event->title,
             'event_type' => $event->event_type,
             'description' => $event->description,
+            'location' => $event->location,
             'meeting_url' => $event->meeting_url,
             'is_all_day' => $event->is_all_day,
             'starts_at' => $event->starts_at?->toIso8601String(),

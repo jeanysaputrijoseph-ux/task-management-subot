@@ -499,6 +499,10 @@
                     <section class="schedule-form-section" aria-labelledby="schedule-form-location-title">
                         <h3 id="schedule-form-location-title">Lokasi dan tautan rapat</h3>
                         <label class="schedule-form-field">
+                            <span>Lokasi</span>
+                            <input class="field-control" name="location" type="text" maxlength="255" placeholder="Contoh: Jl. A. Yani No. 283, Kota Sukabumi.">
+                        </label>
+                        <label class="schedule-form-field">
                             <span>Tautan rapat</span>
                             <input class="field-control" name="meeting_url" type="url" maxlength="2048" placeholder="https://">
                         </label>
@@ -2045,6 +2049,7 @@
                     not_connected: 'link_off',
                 })[event.sync_status] || 'sync';
                 const eventParticipants = event.participants || [];
+                const eventLocation = typeof event.location === 'string' ? event.location.trim() : '';
                 const meetingUrl = safeWebUrl(event.meeting_url);
                 const participants = eventParticipants.map((person) => {
                     const initials = String(person.name || '')
@@ -2069,16 +2074,13 @@
                     </div>`;
                 document.getElementById('schedule-event-detail-content').innerHTML = `
                     <dl class="schedule-event-detail__info">
-                        <div class="schedule-event-detail__info-item schedule-event-detail__info-item--wide">
-                            <dt><span class="material-symbols-outlined" aria-hidden="true">event</span>Tanggal dan waktu</dt>
+                        <div class="schedule-event-detail__info-item">
+                            <dt><span class="material-symbols-outlined" aria-hidden="true">calendar_month</span>Tanggal &amp; Waktu</dt>
                             <dd class="schedule-event-detail__date-time"><span class="schedule-event-detail__date">${escapeHtml(dateLabel)}</span><span class="schedule-event-detail__time">${escapeHtml(timeLabel)}</span></dd>
                         </div>
-                        <div class="schedule-event-detail__info-item">
-                            <dt><span class="material-symbols-outlined" aria-hidden="true">location_on</span>Lokasi atau metode</dt>
-                            <dd>${meetingUrl ? `<a href="${escapeHtml(meetingUrl)}" target="_blank" rel="noopener noreferrer">Tautan rapat</a>` : 'Tidak ditentukan'}</dd>
-                        </div>
+                        ${eventLocation ? `<div class="schedule-event-detail__info-item"><dt><span class="material-symbols-outlined" aria-hidden="true">location_on</span>Lokasi</dt><dd>${escapeHtml(eventLocation)}</dd></div>` : ''}
                         ${event.branch ? `<div class="schedule-event-detail__info-item"><dt><span class="material-symbols-outlined" aria-hidden="true">apartment</span>Cabang</dt><dd>${escapeHtml(event.branch)}</dd></div>` : ''}
-                        <div class="schedule-event-detail__info-item schedule-event-detail__info-item--wide">
+                        <div class="schedule-event-detail__info-item">
                             <dt><span class="material-symbols-outlined" aria-hidden="true">group</span>Peserta (${eventParticipants.length})</dt>
                             <dd><ul class="schedule-event-detail__participants">${participants || '<li class="schedule-event-detail__participants-empty">Belum ada peserta lain</li>'}</ul></dd>
                         </div>
@@ -2088,11 +2090,13 @@
                         </div>
                         <div class="schedule-event-detail__info-item">
                             <dt><span class="material-symbols-outlined" aria-hidden="true">notifications</span>Pengingat</dt>
-                            <dd>${event.is_all_day
+                            <dd class="schedule-event-detail__reminder">${event.is_all_day
                                 ? `Hari kegiatan pukul ${escapeHtml(event.reminder_at || '09:00')}`
                                 : event.reminder_minutes === null
                                     ? 'Pengingat aplikasi belum diatur'
-                                    : `${escapeHtml(event.reminder_minutes)} menit sebelum kegiatan`}</dd>
+                                    : `${escapeHtml(event.reminder_minutes)} menit sebelum kegiatan`}${event.can_update
+                                        ? '<button class="schedule-event-detail__reminder-edit" type="button" data-action="edit-event"><span class="material-symbols-outlined" aria-hidden="true">notifications_active</span>Atur Pengingat</button>'
+                                        : ''}</dd>
                         </div>
                         <div class="schedule-event-detail__info-item">
                             <dt><span class="material-symbols-outlined" aria-hidden="true">cloud</span>Sumber</dt>
@@ -2100,27 +2104,29 @@
                         </div>
                     </dl>
                     ${hasDescription ? `<section class="schedule-event-detail__supplement"><h3>Deskripsi</h3><p>${escapeHtml(description)}</p></section>` : ''}
-                    ${meetingUrl ? `
-                        <section class="schedule-event-detail__meeting">
-                            <span class="schedule-event-detail__meeting-label">Tautan Rapat</span>
-                            <div class="schedule-event-detail__meeting-actions">
-                                <button
-                                    class="schedule-event-detail__meeting-copy"
-                                    type="button"
-                                    data-action="copy-meeting-link"
-                                    data-meeting-url="${escapeHtml(meetingUrl)}"
-                                    aria-label="Salin tautan rapat"
-                                    title="Salin Link"
-                                >
-                                    <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
-                                </button>
-                            </div>
+                    ${meetingUrl || !eventLocation ? `
+                        <section class="schedule-event-detail__meeting" aria-labelledby="schedule-event-meeting-title">
+                            <h3 class="schedule-event-detail__meeting-label" id="schedule-event-meeting-title"><span class="material-symbols-outlined" aria-hidden="true">link</span>Tautan Rapat</h3>
+                            ${meetingUrl ? `
+                                <div class="schedule-event-detail__meeting-field">
+                                    <a class="schedule-event-detail__meeting-url" href="${escapeHtml(meetingUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(meetingUrl)}</a>
+                                    <button
+                                        class="schedule-event-detail__meeting-copy"
+                                        type="button"
+                                        data-action="copy-meeting-link"
+                                        data-meeting-url="${escapeHtml(meetingUrl)}"
+                                        aria-label="Salin tautan rapat"
+                                        title="Salin Link"
+                                    >
+                                        <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+                                    </button>
+                                </div>` : '<p class="schedule-event-detail__meeting-empty">Tautan rapat belum ditambahkan.</p>'}
                         </section>` : ''}
                     ${event.source === 'task' && event.task_id
                         ? `<a class="button button--outline-neutral schedule-event-detail__task-link" href="${escapeHtml(`${root.dataset.tasksUrl}?task=${encodeURIComponent(event.task_id)}`)}"><span class="material-symbols-outlined" aria-hidden="true">assignment</span>Lihat Detail Tugas</a>`
                         : ''}
                     <footer class="schedule-event-detail__actions">
-                        ${meetingUrl ? `<a class="button button--orange schedule-event-detail__meeting-join" href="${escapeHtml(meetingUrl)}" target="_blank" rel="noopener noreferrer"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>Gabung Rapat</a>` : ''}
+                        ${meetingUrl && event.status !== 'cancelled' ? `<a class="button button--orange schedule-event-detail__meeting-join" href="${escapeHtml(meetingUrl)}" target="_blank" rel="noopener noreferrer"><span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>Gabung Rapat</a>` : ''}
                         ${event.can_update ? '<button class="button button--outline-neutral" type="button" data-action="edit-event"><span class="material-symbols-outlined" aria-hidden="true">edit</span>Edit Jadwal</button>' : ''}
                         ${event.can_delete ? '<button class="button button--danger" type="button" data-action="delete-event"><span class="material-symbols-outlined" aria-hidden="true">event_busy</span>Batalkan</button>' : ''}
                     </footer>`;
@@ -2166,6 +2172,7 @@
                 form.elements.title.value = event?.title || '';
                 form.elements.event_type.value = event?.event_type || 'agenda';
                 form.elements.description.value = event?.description || '';
+                form.elements.location.value = event?.location || '';
                 form.elements.meeting_url.value = event?.meeting_url || '';
                 form.elements.is_all_day.checked = Boolean(event?.is_all_day);
                 form.elements.starts_at.value = dateTimeLocalValue(event?.starts_at, event?.timezone);
@@ -2440,6 +2447,7 @@
                     title: formData.get('title'),
                     event_type: formData.get('event_type'),
                     description: formData.get('description') || null,
+                    location: formData.get('location') || null,
                     meeting_url: formData.get('meeting_url') || null,
                     is_all_day: isAllDay,
                     starts_at: isAllDay ? null : formData.get('starts_at'),
